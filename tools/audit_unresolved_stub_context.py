@@ -98,9 +98,32 @@ def main() -> int:
         })
 
     section_counts = Counter(r["section"] or "OUTSIDE_SECTIONS" for r in records)
+    xref_type_counts = Counter(
+        xref.get("type", "unknown")
+        for record in records
+        for xref in record["xrefs_to_target"]
+    )
+    for record in records:
+        types = sorted({x.get("type", "unknown") for x in record["xrefs_to_target"]})
+        record["incoming_xref_types"] = types
+        if not record["section"]:
+            record["triage_class"] = "outside_xbe_sections"
+        elif record["containing_function"]:
+            record["triage_class"] = "inside_detected_function"
+        elif "call" in types:
+            record["triage_class"] = "direct_call_target"
+        elif any("jump" in item for item in types):
+            record["triage_class"] = "control_flow_target"
+        elif not types:
+            record["triage_class"] = "no_static_incoming_xref"
+        else:
+            record["triage_class"] = "other_xref_target"
+    triage_counts = Counter(r["triage_class"] for r in records)
     report = {
         "total": len(records),
         "sections": dict(sorted(section_counts.items())),
+        "incoming_xref_types": dict(sorted(xref_type_counts.items())),
+        "triage": dict(sorted(triage_counts.items())),
         "records": records,
     }
     args.report_dir.mkdir(parents=True, exist_ok=True)
@@ -117,6 +140,10 @@ def main() -> int:
         "",
     ]
     lines.extend(f"- {name}: {count}" for name, count in sorted(section_counts.items()))
+    lines.extend(["", "## Triage (descriptive, not a final function classification)", ""])
+    lines.extend(f"- {name}: {count}" for name, count in sorted(triage_counts.items()))
+    lines.extend(["", "## Incoming xref types", ""])
+    lines.extend(f"- {name}: {count}" for name, count in sorted(xref_type_counts.items()))
     for record in records:
         lines.extend(["", f"## {record['address']} — {record['section'] or 'outside image'}", ""])
         if record["containing_function"]:
