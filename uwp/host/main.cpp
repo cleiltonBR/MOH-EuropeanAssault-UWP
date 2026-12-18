@@ -18,7 +18,9 @@
 
 #include <winrt/base.h>
 #include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.Media.Core.h>
@@ -327,7 +329,7 @@ private:
         desc.Flags = 0;
 
         check_hresult(factory->CreateSwapChainForCoreWindow(
-            m_device.get(), get_unknown(m_window), &desc, nullptr, m_swapChain.put()));
+            m_device.get(), winrt::get_unknown(m_window), &desc, nullptr, m_swapChain.put()));
         Log("D3D11: swap chain da CoreWindow criada " +
             std::to_string(m_width) + "x" + std::to_string(m_height));
         CreateRenderTarget();
