@@ -90,3 +90,5 @@ void mkb_set_icon_style(int style) { s_icon_style = style; }
 void mkb_note_pad(const XBOX_INPUT_STATE *raw) { (void)raw; }
 void mkb_icons_poll(void) {}
 void mkb_pad_translate(XBOX_INPUT_STATE *pState) { (void)pState; }
+
+void mkb_snapshot(int n) { (void)n; } /* debug snapshot of merged pad; no virtual pad here */

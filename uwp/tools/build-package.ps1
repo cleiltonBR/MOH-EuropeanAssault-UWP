@@ -156,8 +156,8 @@ $buildExit = $LASTEXITCODE
 $buildLog = Get-Content $buildLogFile -Raw
 Write-Host $buildLog
 if ($buildExit -ne 0) {
-    $errs = ($buildLog -split "`n" | Where-Object { $_ -match "error C[0-9]+|error LNK|fatal error" } |
-        Select-Object -First 40) -join " ;; "
+    $errs = (($buildLog -split "`n" | Where-Object { $_ -match "error C[0-9]+|fatal error" } |
+        Select-Object -First 3) -join " ;; ")
     if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
     Write-Host "::error::M2 compile errors: $errs"
     throw "build do runtime UWP falhou com codigo $buildExit"
@@ -181,8 +181,8 @@ $linkExit = $LASTEXITCODE
 $linkLog = Get-Content $linkLogFile -Raw
 Write-Host $linkLog
 if ($linkExit -ne 0) {
-    $errs = ($linkLog -split "`n" | Where-Object { $_ -match "LNK[0-9]+|unresolved" } |
-        Select-Object -First 40) -join " ;; "
+    $errs = ([regex]::Matches($linkLog, "unresolved external symbol (\S+)") |
+        ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique) -join ","
     if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
     Write-Host "::error::M2 link errors: $errs"
     throw "gate de link do runtime UWP falhou com codigo $linkExit"
