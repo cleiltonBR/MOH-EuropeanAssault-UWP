@@ -15,8 +15,17 @@ static int s_invert_y;
 static float s_sprint_speed = 1.0f, s_sprint_time = 0.0f, s_sprint_recover = 0.0f;
 static int s_icon_mode, s_icon_style;
 
-/* F2/F3 fog keys do not exist here: no steps ever accumulate. */
+/* F-key/mouse counters do not exist here: nothing ever accumulates. */
+volatile long g_mkb_fov_steps;
+volatile unsigned g_mkb_last_btn;
+volatile long g_mkb_zoom_steps;
+volatile unsigned g_mkb_rt_presses;
+volatile double g_mkb_gate_until_ms;
+volatile int g_mkb_scoped;
 volatile long g_mkb_fog_steps;
+volatile long g_mkb_draw_steps;
+volatile long g_mkb_pin_toggles;
+volatile long g_mkb_cap_toggles;
 
 int mkb_enabled(void) { return 0; }
 
