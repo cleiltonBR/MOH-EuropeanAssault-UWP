@@ -376,7 +376,31 @@ int xbox_path_tree(const char *xbox_path)
 #if defined(_WIN32)
 /* ======================================================================== */
 
+#if !defined(XBOXRECOMP_UWP)
 #include <shlobj.h>
+#else
+/* UWP/Xbox: sem shell de desktop. O host UWP passa game_dir/save_dir
+ * explicitos (pasta de dados do app); criacao recursiva de diretorios
+ * e feita com CreateDirectoryW, que existe no app container. */
+static int SHCreateDirectoryExW(void *hwnd, const WCHAR *path, void *sec)
+{
+    (void)hwnd; (void)sec;
+    WCHAR tmp[MAX_PATH];
+    size_t len = wcslen(path);
+    if (len == 0 || len >= MAX_PATH) return 1;
+    wcscpy_s(tmp, MAX_PATH, path);
+    for (size_t i = 1; i <= len; i++) {
+        if (tmp[i] == L'\\' || tmp[i] == L'\0') {
+            WCHAR saved = tmp[i];
+            tmp[i] = L'\0';
+            if (wcslen(tmp) > 2)
+                CreateDirectoryW(tmp, NULL);
+            tmp[i] = saved;
+        }
+    }
+    return 0;
+}
+#endif
 #include <winioctl.h>
 
 static WCHAR s_game_dir[MAX_PATH];
@@ -434,7 +458,13 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
     if (save_dir) {
         MultiByteToWideChar(CP_UTF8, 0, save_dir, -1, s_save_dir, MAX_PATH);
     } else {
+#if defined(XBOXRECOMP_UWP)
+        /* Sem CSIDL no UWP: fallback e a pasta atual + SaveData; o host
+         * de verdade passa save_dir explicito (app data). */
+        if (0) {
+#else
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, save_base))) {
+#endif
             swprintf_s(s_save_dir, MAX_PATH, L"%s\\xboxrecomp", save_base);
         } else {
             GetCurrentDirectoryW(MAX_PATH, s_save_dir);
