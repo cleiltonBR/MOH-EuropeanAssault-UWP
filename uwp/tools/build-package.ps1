@@ -150,14 +150,17 @@ Write-Host "M2: configurando runtime UWP..."
 & cmake -S $runtimeSrc -B $runtimeBuild -G "Visual Studio 17 2022" -A x64 -DXBOXRECOMP_UWP=ON
 if ($LASTEXITCODE -ne 0) { throw "cmake (runtime UWP) falhou com codigo $LASTEXITCODE" }
 Write-Host "M2: compilando bibliotecas do runtime UWP..."
-$buildLog = & cmake --build $runtimeBuild --config Release --parallel 2>&1 | Out-String
+$buildLogFile = Join-Path $work "runtime_build.log"
+& cmd.exe /c "cmake --build `"$runtimeBuild`" --config Release --parallel > `"$buildLogFile`" 2>&1"
+$buildExit = $LASTEXITCODE
+$buildLog = Get-Content $buildLogFile -Raw
 Write-Host $buildLog
-if ($linkExit -ne 0) {
+if ($buildExit -ne 0) {
     $errs = ($buildLog -split "`n" | Where-Object { $_ -match "error C[0-9]+|error LNK|fatal error" } |
         Select-Object -First 40) -join " ;; "
     if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
     Write-Host "::error::M2 compile errors: $errs"
-    throw "build do runtime UWP falhou com codigo $LASTEXITCODE"
+    throw "build do runtime UWP falhou com codigo $buildExit"
 }
 
 $libs = Get-ChildItem $runtimeBuild -Recurse -Filter "*.lib" |
