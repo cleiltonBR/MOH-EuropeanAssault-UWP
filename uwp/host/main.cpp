@@ -42,6 +42,7 @@
 
 using namespace winrt;
 using namespace Windows::ApplicationModel;
+using namespace Windows::ApplicationModel::Activation;
 using namespace Windows::ApplicationModel::Core;
 using namespace Windows::Foundation;
 using namespace Windows::Gaming::Input;
