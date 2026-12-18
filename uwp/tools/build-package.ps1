@@ -163,7 +163,8 @@ $whole = ($libs | ForEach-Object { "/WHOLEARCHIVE:`"$($_.FullName)`"" }) -join "
 $linkTest = Join-Path $work "runtime_link_test.dll"
 $linkCmd = "call `"$vcvars`" >nul && link.exe /nologo /DLL /NOENTRY /APPCONTAINER /MACHINE:X64 " +
     "/OUT:`"$linkTest`" $whole windowsapp.lib d3d11.lib dxgi.lib dxguid.lib xaudio2_8.lib " +
-    "mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib bcrypt.lib xinput.lib"
+    "mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib bcrypt.lib xinput.lib " +
+    "libcmt.lib libvcruntime.lib libucrt.lib"
 Write-Host "M2: linkando gate whole-archive..."
 $linkLog = & cmd.exe /c $linkCmd 2>&1 | Out-String
 Write-Host $linkLog
