@@ -152,7 +152,7 @@ if ($LASTEXITCODE -ne 0) { throw "cmake (runtime UWP) falhou com codigo $LASTEXI
 Write-Host "M2: compilando bibliotecas do runtime UWP..."
 $buildLog = & cmake --build $runtimeBuild --config Release --parallel 2>&1 | Out-String
 Write-Host $buildLog
-if ($LASTEXITCODE -ne 0) {
+if ($linkExit -ne 0) {
     $errs = ($buildLog -split "`n" | Where-Object { $_ -match "error C[0-9]+|error LNK|fatal error" } |
         Select-Object -First 40) -join " ;; "
     if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
@@ -172,14 +172,17 @@ $linkCmd = "call `"$vcvars`" >nul && cl.exe /nologo /c /MT /Fo:`"$work\runtime_g
     "mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib bcrypt.lib xinput.lib " +
     "libcmt.lib libvcruntime.lib libucrt.lib"
 Write-Host "M2: linkando gate whole-archive..."
-$linkLog = & cmd.exe /c $linkCmd 2>&1 | Out-String
+$linkLogFile = Join-Path $work "runtime_link.log"
+& cmd.exe /c "$linkCmd > `"$linkLogFile`" 2>&1"
+$linkExit = $LASTEXITCODE
+$linkLog = Get-Content $linkLogFile -Raw
 Write-Host $linkLog
-if ($LASTEXITCODE -ne 0) {
+if ($linkExit -ne 0) {
     $errs = ($linkLog -split "`n" | Where-Object { $_ -match "LNK[0-9]+|unresolved" } |
         Select-Object -First 40) -join " ;; "
     if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
     Write-Host "::error::M2 link errors: $errs"
-    throw "gate de link do runtime UWP falhou com codigo $LASTEXITCODE"
+    throw "gate de link do runtime UWP falhou com codigo $linkExit"
 }
 
 $rtImports = & cmd.exe /c "call `"$vcvars`" >nul && dumpbin.exe /nologo /dependents `"$linkTest`""

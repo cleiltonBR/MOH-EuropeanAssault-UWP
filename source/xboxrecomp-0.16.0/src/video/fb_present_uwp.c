@@ -187,6 +187,7 @@ const uint32_t *xbox_FramebufferUwpFrame(uint32_t *w, uint32_t *h, long *seq)
 volatile LONG g_screenshot_request;
 volatile LONG g_audio_mark; /* F8 marker (apu_vp RECOMP_APU_3D log) */
 volatile LONG g_fb_capture_request; /* desktop F-key capture; host owns captures */
+volatile int g_suppress_present; /* PB replay suppresses scanout (d3d8_gl.c on desktop) */
 volatile int g_show_fps;
 
 void recomp_osd_show(const char *msg)
