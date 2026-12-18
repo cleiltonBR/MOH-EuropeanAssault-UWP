@@ -13,3 +13,11 @@ void *recomp_lookup(uint32_t xbox_va)
     (void)xbox_va;
     return NULL;
 }
+
+/* kernel_bridge.c: recomp_func_t recomp_lookup_manual(uint32_t xbox_va);
+ * hand-written title hooks, provided by the private title code in M3. */
+void *recomp_lookup_manual(uint32_t xbox_va)
+{
+    (void)xbox_va;
+    return NULL;
+}
