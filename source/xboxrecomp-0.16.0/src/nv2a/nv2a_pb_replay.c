@@ -196,6 +196,7 @@ extern int fe_menu_get_pb_state(void);
 static const char *main_items[] = { "WORLD TOUR", "SINGLE EVENT", "MULTIPLAYER", "XBOX LIVE", "DRIVER DETAILS" };
 static const char *single_items[] = { "RACE", "TIME ATTACK", "ROAD RAGE", "CRASH" };
 
+#if !defined(XBOXRECOMP_UWP)
 /* Find the game's window for title updates. Any top-level window whose
  * title ends with "- Static Recompilation" matches; falls back to the active
  * window. The lookup is generic, not tied to one title. */
@@ -248,6 +249,15 @@ static void update_menu_title(int menu, int cursor)
     if (!hwnd) hwnd = GetActiveWindow();
     if (hwnd) SetWindowTextA(hwnd, title);
 }
+#else
+/* UWP: no desktop window to retitle; the host owns the CoreWindow and
+ * the replay state goes to the log instead. */
+static void update_menu_title(int menu, int cursor)
+{
+    const char *name = (menu >= 0 && menu < MENU_COUNT) ? menu_names[menu] : "Unknown";
+    fprintf(stderr, "[PB-REPLAY] menu %s cursor %d\n", name, cursor);
+}
+#endif
 
 /*
  * Called once per frame when replay is active.
