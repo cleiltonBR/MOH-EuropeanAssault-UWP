@@ -166,7 +166,7 @@ Write-Host "M2: bibliotecas geradas: $($libs.Name -join ', ')"
 $whole = ($libs | ForEach-Object { "/WHOLEARCHIVE:`"$($_.FullName)`"" }) -join " "
 $linkTest = Join-Path $work "runtime_link_test.dll"
 $gateStub = Join-Path $root "uwp\tools\runtime_gate_stubs.c"
-$linkCmd = "call `"$vcvars`" >nul && cl.exe /nologo /c /MT /APPCONTAINER /Fo:`"$work\runtime_gate_stubs.obj`" `"$gateStub`" && link.exe /nologo /DLL /NOENTRY /APPCONTAINER /MACHINE:X64 " +
+$linkCmd = "call `"$vcvars`" >nul && cl.exe /nologo /c /MT /Fo:`"$work\runtime_gate_stubs.obj`" `"$gateStub`" && link.exe /nologo /DLL /NOENTRY /APPCONTAINER /MACHINE:X64 " +
     "`"$work\runtime_gate_stubs.obj`" " +
     "/OUT:`"$linkTest`" $whole windowsapp.lib d3d11.lib dxgi.lib dxguid.lib xaudio2_8.lib " +
     "mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib bcrypt.lib xinput.lib " +
