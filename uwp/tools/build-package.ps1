@@ -68,29 +68,21 @@ if ($importText -match "VCRUNTIME|MSVCP|api-ms-win-crt|CONCRT") {
     throw "CRT dinamico detectado nos imports: pacote passaria a exigir Microsoft.VCLibs"
 }
 
-# --- logos do manifesto (gerados; nenhum binario no repo) ---
-Add-Type -AssemblyName System.Drawing
-function New-Logo([string]$Path, [int]$W, [int]$H) {
-    $bmp = New-Object System.Drawing.Bitmap($W, $H)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.Clear([System.Drawing.Color]::FromArgb(11, 61, 30))
-    $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(245, 220, 60),
-        [Math]::Max(4, [Math]::Min($W, $H) / 9))
-    $m = [Math]::Min($W, $H) / 5
-    $cx = $W / 2; $cy = $H / 2; $s = [Math]::Min($W, $H) / 2 - $m
-    $g.DrawLine($pen, $cx - $s, $cy - $s, $cx + $s, $cy + $s)
-    $g.DrawLine($pen, $cx - $s, $cy + $s, $cx + $s, $cy - $s)
-    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
-    $g.Dispose(); $bmp.Dispose(); $pen.Dispose()
-}
+# --- artes do pacote (logo/capa aprovados pelo Cleilton) ---
+# Os PNGs vivem no repo como texto base64 (uwp/host/assets/*.png.b64)
+# porque o push pelo app do GitHub so aceita UTF-8; aqui decodificamos
+# para o layout do pacote nos tamanhos/escalas do manifesto, para o jogo
+# aparecer na biblioteca do Xbox com capa e icone como um jogo da loja.
 $assets = Join-Path $layout "Assets"
-New-Logo (Join-Path $assets "StoreLogo.png") 50 50
-New-Logo (Join-Path $assets "Square44x44Logo.png") 44 44
-New-Logo (Join-Path $assets "Square71x71Logo.png") 71 71
-New-Logo (Join-Path $assets "Square150x150Logo.png") 150 150
-New-Logo (Join-Path $assets "Square310x310Logo.png") 310 310
-New-Logo (Join-Path $assets "Wide310x150Logo.png") 310 150
-New-Logo (Join-Path $assets "SplashScreen.png") 620 300
+$assetSource = Join-Path $hostDir "assets"
+$assetFiles = Get-ChildItem $assetSource -Filter "*.png.b64"
+if ($assetFiles.Count -lt 16) { throw "assets do pacote incompletos: $($assetFiles.Count) arquivos" }
+foreach ($asset in $assetFiles) {
+    $pngName = $asset.Name -replace '\.b64$', ''
+    $bytes = [Convert]::FromBase64String((Get-Content $asset.FullName -Raw))
+    [IO.File]::WriteAllBytes((Join-Path $assets $pngName), $bytes)
+}
+Write-Host "Assets decodificados: $($assetFiles.Count) PNGs"
 
 # --- manifesto com a versao deste build ---
 $manifest = Get-Content (Join-Path $hostDir "AppxManifest.xml") -Raw
