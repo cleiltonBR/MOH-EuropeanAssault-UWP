@@ -16,7 +16,10 @@ desktop só no Xbox do Cleilton.
   (`windowsapp`, `d3d11`, `dxgi`, `dxguid`, `xaudio2_8`, `mfplat`,
   `mfreadwrite`, `mfuuid`, `mf`, `bcrypt`, `xinput`).
 - `dumpbin /dependents` nessa DLL: se aparecer `GDI32`, `WINMM`,
-  `D3DCOMPILER`, `DBGHELP` ou CRT dinâmico, o build **falha**.
+  `DBGHELP` ou CRT dinâmico, o build **falha**. `D3DCOMPILER_47` é
+  inbox no UWP (`D3DCompile` consta da lista oficial de DLLs UWP da
+  Microsoft), então compilação de shader em runtime é permitida e não
+  é import proibido — correção registrada em 2026-12-18.
 - Erros de compilação/link são emitidos como anotações `::error::` da
   run, para leitura sem login.
 
@@ -27,27 +30,37 @@ desktop só no Xbox do Cleilton.
 | `src/apu` link | `kernel32 winmm ole32` | `xaudio2_8 windowsapp` | XAudio2 é o backend real |
 | `src/apu/apu_core.c` | fallback `waveOut` (winmm) | inerte, retorna erro | Sem XAudio2, monitor sem saída e log registra; nunca finge áudio |
 | `src/audio` link | `ole32` | `windowsapp` | Media Foundation continua (WMA→PCM) |
-| `src/d3d` link | `d3dcompiler` | removido | Shaders devem ser pré-compilados no CI (M3); compilação em runtime não existe no UWP |
+| `src/d3d` link | `d3dcompiler` | via `#pragma comment(lib)` | `D3DCOMPILER_47` é inbox no UWP; `D3DCompile` em runtime é permitido |
 | `src/d3d` | smoke test offline | fora do alvo UWP | Teste de desktop, não entra no pacote |
 | `src/input` | `mkb_input.c` (raw input mouse/teclado) | fora do alvo UWP | Controle é Windows.Gaming.Input/XInput; mouse/teclado não é caminho do Xbox |
 | `src/kernel` link | `kernel32 gdi32 d3dcompiler` | `bcrypt d3d11 dxguid windowsapp` | Crypto via BCrypt (permitido) |
 | `src/nv2a` link | `kernel32` | `windowsapp` | — |
 | `src/video` link | `ole32 d3dcompiler` | `windowsapp` | FMV via Media Foundation continua |
+| `src/kernel/kernel_path.c` | `shlobj`/CSIDL | criação recursiva `CreateDirectoryW` | Host passa game/save dir explícitos (app data, M4) |
+| `src/video/fb_present.c`+`gpu_present.c`+`screen_fx.c`+`war_cursor.c` | janela GDI/D3D11 desktop | `fb_present_uwp.c` | Host é dono da CoreWindow/swap chain; runtime guarda estado e converte o frame (mesma conversão) para scanout do host via `xbox_FramebufferUwpFrame()` |
+| `src/video/video_pump.c` | janela própria p/ FMV | inerte com log, retorna -1 | FMV é do host (Media Foundation na textura/swap chain, M3); nunca finge tocar |
+| `src/kernel/icon_swap.c` | redraw GDI de prompts | `icon_swap_uwp.c` | No Xbox o pad é Xbox: arte original dos prompts já é a certa; publish/serial reais, downsample real |
+| `src/d3d/d3d8_device.c` | pump `PeekMessage` | fora no UWP | Quem bombeia mensagens é o host (CoreWindow/dispatcher) |
+| `src/kernel/kernel_bridge.c` | `timeBeginPeriod` (winmm) | fora no UWP | Timer de alta resolução continua; sem winmm no container |
+| `src/kernel/nv2a_gpu.c` | screenshot GDI+, `GetClientRect` | log/OSD, tamanho lógico | PNG é do host (M3); dump BMP do framebuffer continua |
+| debug keys (`nv2a_pb_exec`, `nv2a_pb_replay`) | `GetAsyncKeyState` | fora no UWP | Sem teclado desktop no container; caminhos de debug, não gameplay |
 
 Nada aqui é stub silencioso de gameplay: o único caminho inerte é o
 fallback waveOut, que já era secundário atrás do XAudio2.
 
 ## Estado
 
-- Sonda inicial (run #8/#9): só a APU falhou, pelo fallback waveOut —
-  corrigido acima. As demais bibliotecas compilaram com a família APP.
+- Runs #8–#11: erros pontuais corrigidos um a um (waveOut,
+  WAVEFORMATEX, CSIDL). Run #12: `video_pump.c` WNDCLASSA — janela
+  desktop; correção em lote acima (apresentador UWP, icon_swap UWP,
+  pump/winmm/GDI+/debug keys condicionados).
 - Confirmação final: run verde com gate de link/imports (registrar
   número aqui ao fechar o M2).
 
 ## Próximos passos
 
 - **M3:** ligar o jogo com o código gerado privado (fora do repo
-  público), pré-compilar shaders no CI, prova = logos/título no Xbox.
+  público), host faz scanout do frame e FMV, prova = logos/título no Xbox.
 - **M4:** importação dos dados do usuário nos dois formatos exigidos —
   pasta com `default.xbe` + `DATA` e arquivo ISO (extraído para a pasta
   de dados do app) — saves em app data, controle mapeado, áudio.

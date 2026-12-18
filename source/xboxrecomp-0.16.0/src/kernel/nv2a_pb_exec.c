@@ -3515,7 +3515,11 @@ static void mesh_dump_batch(const Nv2aGpuState *st)
         }
     }
     if (state == 2) {
+#if defined(XBOXRECOMP_UWP)
+        int k = 0; /* sem teclado desktop no app container */
+#else
         int k = (GetAsyncKeyState(VK_PAUSE) & 0x8000) != 0;
+#endif
         if (k && !snap_key) {
             snap_until = GetTickCount() + 400u;
             snap_n++;

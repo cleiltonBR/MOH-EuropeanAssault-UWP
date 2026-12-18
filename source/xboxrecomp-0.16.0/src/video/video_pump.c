@@ -9,7 +9,7 @@
  * The guest decides when. A title opens its movie file at the point its own
  * logic reaches the intro; the runtime notices that open and plays that file.
  */
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(XBOXRECOMP_UWP)
 #define COBJMACROS
 #include <windows.h>
 #include <stdio.h>
@@ -185,7 +185,13 @@ int xbox_VideoIsPlaying(void)
     return InterlockedCompareExchange(&s_playing, 0, 0) != 0;
 }
 
-#else  /* !_WIN32 */
-int xbox_VideoPlayFile(const char *p) { (void)p; return -1; }
+#else  /* !_WIN32 || XBOXRECOMP_UWP: sem janela propria; FMV e do host */
+#include <stdio.h>
+int xbox_VideoPlayFile(const char *p)
+{
+    fprintf(stderr, "  [VIDEO] pump sem janela neste host; FMV via host: %s\n",
+            p ? p : "(null)");
+    return -1;
+}
 int xbox_VideoIsPlaying(void) { return 0; }
 #endif

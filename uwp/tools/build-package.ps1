@@ -136,7 +136,9 @@ Write-Host "SHA-256: $hash"
 # Compila as bibliotecas do runtime (source/xboxrecomp-0.16.0) com
 # WINAPI_FAMILY=WINAPI_FAMILY_APP e /APPCONTAINER, depois linka TODAS
 # numa DLL de teste (whole-archive) so com libs permitidas. Se alguma
-# API de desktop (gdi32/winmm/d3dcompiler/user32 classico etc.) for
+# API de desktop (gdi32/winmm/user32 classico etc.) for
+# (D3DCOMPILER_47 e inbox no UWP: D3DCompile consta da lista oficial
+# de DLLs UWP, entao nao e import proibido.)
 # usada, o link ou o dumpbin acusam aqui, nao no Xbox do Cleilton.
 $runtimeSrc = Join-Path $root "source\xboxrecomp-0.16.0"
 $runtimeBuild = Join-Path $work "runtime-uwp"
@@ -176,7 +178,7 @@ if ($LASTEXITCODE -ne 0) {
 $rtImports = & cmd.exe /c "call `"$vcvars`" >nul && dumpbin.exe /nologo /dependents `"$linkTest`""
 $rtImportText = ($rtImports | Out-String)
 Write-Host "M2: imports do runtime:`n$rtImportText"
-if ($rtImportText -match "GDI32|WINMM|D3DCOMPILER|DBGHELP|VCRUNTIME|MSVCP|api-ms-win-crt") {
+if ($rtImportText -match "GDI32|WINMM|DBGHELP|VCRUNTIME|MSVCP|api-ms-win-crt") {
     throw "import proibido no runtime UWP (desktop/CRT dinamico)"
 }
 Add-Content (Join-Path $artifacts "build-info.txt") "`nRuntime UWP (M2): bibliotecas compiladas e gate de link/imports OK.`n$rtImportText"

@@ -110,7 +110,8 @@ extern int fe_menu_get_pb_state(void);
 
 static int detect_menu_state(void)
 {
-    /* Number key overrides for direct access */
+#if !defined(XBOXRECOMP_UWP)
+    /* Number key overrides for direct access (desktop keyboard) */
     if (GetAsyncKeyState('1') & 0x8000) return MENU_MAIN;
     if (GetAsyncKeyState('2') & 0x8000) return MENU_WORLD_TOUR;
     if (GetAsyncKeyState('3') & 0x8000) return MENU_SINGLE_EVENT;
@@ -119,6 +120,7 @@ static int detect_menu_state(void)
     if (GetAsyncKeyState('6') & 0x8000) return MENU_ROAD_RAGE;
     if (GetAsyncKeyState('7') & 0x8000) return MENU_CRASH_SELECT;
     if (GetAsyncKeyState('8') & 0x8000) return MENU_DRIVER_DETAILS;
+#endif
 
     /* Auto-detect from fe_menu state machine */
     int pb_state = fe_menu_get_pb_state();

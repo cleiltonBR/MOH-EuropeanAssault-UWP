@@ -139,6 +139,8 @@ static HRESULT d3d8_present(void)
 void d3d8_PresentFrame(void)
 {
     /* Pump Windows messages */
+#if !defined(XBOXRECOMP_UWP)
+    /* UWP: quem bombeia mensagens e o host (CoreWindow/dispatcher). */
     MSG msg;
     while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
@@ -149,6 +151,7 @@ void d3d8_PresentFrame(void)
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+#endif
 
     /* Present the backbuffer (VSync = 1) */
     if (g_device_state.swap_chain)
@@ -459,6 +462,8 @@ static HRESULT __stdcall dev_Present(IDirect3DDevice8 *self, const RECT *src, co
     /* Pump Windows messages: the game's internal main loop drives rendering,
      * so our external message pump never runs. Process messages here to keep
      * the window responsive and handle input. */
+#if !defined(XBOXRECOMP_UWP)
+    /* UWP: quem bombeia mensagens e o host (CoreWindow/dispatcher). */
     MSG msg;
     while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
@@ -468,6 +473,7 @@ static HRESULT __stdcall dev_Present(IDirect3DDevice8 *self, const RECT *src, co
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+#endif
 
     return d3d8_present();
 }
@@ -1393,6 +1399,8 @@ static HRESULT __stdcall dev_Swap(IDirect3DDevice8 *self, DWORD Flags)
     (void)self; (void)Flags;
 
     /* Pump Windows messages (same as dev_Present) */
+#if !defined(XBOXRECOMP_UWP)
+    /* UWP: quem bombeia mensagens e o host (CoreWindow/dispatcher). */
     MSG msg;
     while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) {
@@ -1402,6 +1410,7 @@ static HRESULT __stdcall dev_Swap(IDirect3DDevice8 *self, DWORD Flags)
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+#endif
 
     return d3d8_present();
 }

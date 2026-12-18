@@ -31,8 +31,14 @@ set(KERNEL_SOURCES
     nv2a_vsh_interp.c
     nv2a_combiner.c
     nv2a_gpu.c
-    icon_swap.c
 )
+if(XBOXRECOMP_UWP)
+    # GDI redraw de prompts nao existe no app container; no Xbox o pad
+    # e Xbox e a arte original ja e a certa (icon_swap_uwp.c).
+    list(APPEND KERNEL_SOURCES icon_swap_uwp.c)
+else()
+    list(APPEND KERNEL_SOURCES icon_swap.c)
+endif()
 
 add_library(xbox_kernel STATIC ${KERNEL_SOURCES})
 

@@ -2999,6 +2999,15 @@ static DWORD WINAPI shot_thread(LPVOID p)
     typedef int (WINAPI *save_fn)(void *, const WCHAR *, const CLSID *, const void *);
     typedef int (WINAPI *disp_fn)(void *);
     static const CLSID png = { 0x557CF406, 0x1A04, 0x11D3, { 0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E } };
+#if defined(XBOXRECOMP_UWP)
+    /* Sem GDI+ no app container: screenshot PNG e do host (M3); o dump
+     * BMP do framebuffer continua disponivel. */
+    fprintf(stderr, "[NV2A-GPU] screenshot PNG via host no UWP\n");
+    recomp_osd_show("Screenshot via host (UWP)");
+    free(j->px);
+    free(j);
+    return 0;
+#else
     HMODULE gp = LoadLibraryA("gdiplus.dll");
     int ok = 0;
     if (gp) {
@@ -3023,6 +3032,7 @@ static DWORD WINAPI shot_thread(LPVOID p)
     free(j->px);
     free(j);
     return 0;
+#endif
 }
 
 static void shot_take(IDXGISwapChain1 *sc)
@@ -3114,9 +3124,15 @@ int nv2a_gpu_present(uint32_t va, uint32_t logical_w, uint32_t logical_h,
                                s_dev, (ID3D11Resource *)s->tex, NULL, &s->srv)))
         return 0;
 
+#if defined(XBOXRECOMP_UWP)
+    (void)r;
+    cw = logical_w;
+    ch = logical_h;
+#else
     GetClientRect(hwnd, &r);
     cw = (UINT)(r.right - r.left);
     ch = (UINT)(r.bottom - r.top);
+#endif
     if (!cw || !ch)
         return 1;                               /* minimised: nothing to show */
     if (cw != s_sc_w || ch != s_sc_h || !s_sc_rtv) {

@@ -3832,7 +3832,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
         }
     }
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(XBOXRECOMP_UWP)
     /* Sleep(1) is 15.6 ms on native Windows without this. The loop sleeps
      * on a high-resolution waitable timer, and wants it for the Sleep
      * fallback where there is none. Wine needs nothing. */
