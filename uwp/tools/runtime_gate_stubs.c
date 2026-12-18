@@ -28,3 +28,7 @@ int fe_menu_get_pb_state(void)
 {
     return -1;
 }
+
+/* nv2a_pb_replay.c: extern int g_fe_cursor; title front-end cursor
+ * (private title code, M3). */
+int g_fe_cursor;
