@@ -33,7 +33,13 @@ de áudio que o runtime já tem — não se chuta faixa por nome de arquivo.
     `musica-menu.mp3`);
   - toca em **loop** via `Windows.Media.Playback` (API UWP, sem
     dependência nova), volume alvo 0,55 com **fade-in de ~1,5 s**;
-  - `StopMenuMusic()` faz o **fade-out** ao sair do menu para o jogo;
+  - máquina de estados da música (refino do Cleilton, 2026-12-18):
+    menu inicial/seleção de armazenamento em volume normal (0,55);
+    **só para quando a partida realmente começa** (`OnGameStarted`,
+    fade-out); com o **menu de pausa aberto volta em volume reduzido**
+    (0,30, `OnGamePaused`); ao retomar, fade-out de novo
+    (`OnGameResumed`); de volta ao menu, volume normal
+    (`OnBackToMenu`). Sem cortes secos em nenhuma transição;
   - tudo assíncrono e um passo de fade por frame: a navegação com o
     controle nunca espera a música;
   - se o arquivo ainda não foi importado (primeira sessão, antes de

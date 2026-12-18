@@ -175,7 +175,8 @@ private:
                 m_music.IsLoopingEnabled(true);
                 m_music.Volume(0.0);
                 m_music.Play();
-                m_musicTargetVolume = 0.55; // volume confortavel de menu
+                m_musicState = MusicState::Menu;
+                m_musicTargetVolume = kMenuVolume;
                 Log(std::string("Musica do menu tocando em loop: ") +
                     winrt::to_string(name));
                 co_return;
@@ -195,7 +196,7 @@ private:
         if (!m_music)
             return;
         const double current = m_music.Volume();
-        const double step = 0.55 / 90.0; // ~1,5 s ate o volume do menu
+        const double step = kMenuVolume / 90.0; // ~1,5 s de fade completo
         if (current < m_musicTargetVolume)
             m_music.Volume(std::min(m_musicTargetVolume, current + step));
         else if (current > m_musicTargetVolume)
@@ -206,9 +207,47 @@ private:
         }
     }
 
-    void StopMenuMusic()
+    // Estados da musica "Dogs of War - Main Title" (pedido do Cleilton):
+    // menu inicial/selecao de armazenamento em volume normal; so para
+    // (fade out) quando a partida realmente comeca; no menu de pausa
+    // volta em volume reduzido; ao retomar, fade out de novo. Nunca
+    // corte seco: tudo passa pelo UpdateMusicFade, um passo por frame.
+    enum class MusicState { Menu, InGame, Paused };
+    static constexpr double kMenuVolume = 0.55;
+    static constexpr double kPauseVolume = 0.30;
+
+    void OnGameStarted()
     {
-        m_musicTargetVolume = 0.0; // fade de saida ao entrar no jogo
+        m_musicState = MusicState::InGame;
+        m_musicTargetVolume = 0.0;
+        Log("Musica: partida iniciada, fade out");
+    }
+
+    void OnGamePaused()
+    {
+        m_musicState = MusicState::Paused;
+        if (m_music && m_music.PlaybackSession().PlaybackState() !=
+                           MediaPlaybackState::Playing)
+            m_music.Play();
+        m_musicTargetVolume = kPauseVolume;
+        Log("Musica: pausa aberta, fade in em volume reduzido");
+    }
+
+    void OnGameResumed()
+    {
+        m_musicState = MusicState::InGame;
+        m_musicTargetVolume = 0.0;
+        Log("Musica: jogo retomado, fade out");
+    }
+
+    void OnBackToMenu()
+    {
+        m_musicState = MusicState::Menu;
+        if (m_music && m_music.PlaybackSession().PlaybackState() !=
+                           MediaPlaybackState::Playing)
+            m_music.Play();
+        m_musicTargetVolume = kMenuVolume;
+        Log("Musica: de volta ao menu, fade in em volume normal");
     }
 
     void OpenLog()
@@ -450,6 +489,7 @@ private:
     GamepadButtons m_prevButtons = GamepadButtons::None;
     MediaPlayer m_music{ nullptr };
     double m_musicTargetVolume = 0.0;
+    MusicState m_musicState = MusicState::Menu;
     std::uint64_t m_frames = 0;
 };
 
