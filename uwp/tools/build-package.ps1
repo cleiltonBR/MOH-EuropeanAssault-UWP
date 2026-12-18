@@ -143,8 +143,15 @@ Write-Host "M2: configurando runtime UWP..."
 & cmake -S $runtimeSrc -B $runtimeBuild -G "Visual Studio 17 2022" -A x64 -DXBOXRECOMP_UWP=ON
 if ($LASTEXITCODE -ne 0) { throw "cmake (runtime UWP) falhou com codigo $LASTEXITCODE" }
 Write-Host "M2: compilando bibliotecas do runtime UWP..."
-& cmake --build $runtimeBuild --config Release --parallel
-if ($LASTEXITCODE -ne 0) { throw "build do runtime UWP falhou com codigo $LASTEXITCODE" }
+$buildLog = & cmake --build $runtimeBuild --config Release --parallel 2>&1 | Out-String
+Write-Host $buildLog
+if ($LASTEXITCODE -ne 0) {
+    $errs = ($buildLog -split "`n" | Where-Object { $_ -match "error C[0-9]+|error LNK|fatal error" } |
+        Select-Object -First 40) -join " ;; "
+    if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
+    Write-Host "::error::M2 compile errors: $errs"
+    throw "build do runtime UWP falhou com codigo $LASTEXITCODE"
+}
 
 $libs = Get-ChildItem $runtimeBuild -Recurse -Filter "*.lib" |
     Where-Object { $_.Name -notmatch "^(d3d8_smoke)" }
@@ -155,8 +162,15 @@ $linkCmd = "call `"$vcvars`" >nul && link.exe /nologo /DLL /NOENTRY /APPCONTAINE
     "/OUT:`"$linkTest`" $whole windowsapp.lib d3d11.lib dxgi.lib dxguid.lib xaudio2_8.lib " +
     "mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib bcrypt.lib xinput.lib"
 Write-Host "M2: linkando gate whole-archive..."
-& cmd.exe /c $linkCmd
-if ($LASTEXITCODE -ne 0) { throw "gate de link do runtime UWP falhou com codigo $LASTEXITCODE" }
+$linkLog = & cmd.exe /c $linkCmd 2>&1 | Out-String
+Write-Host $linkLog
+if ($LASTEXITCODE -ne 0) {
+    $errs = ($linkLog -split "`n" | Where-Object { $_ -match "LNK[0-9]+|unresolved" } |
+        Select-Object -First 40) -join " ;; "
+    if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
+    Write-Host "::error::M2 link errors: $errs"
+    throw "gate de link do runtime UWP falhou com codigo $LASTEXITCODE"
+}
 
 $rtImports = & cmd.exe /c "call `"$vcvars`" >nul && dumpbin.exe /nologo /dependents `"$linkTest`""
 $rtImportText = ($rtImports | Out-String)
