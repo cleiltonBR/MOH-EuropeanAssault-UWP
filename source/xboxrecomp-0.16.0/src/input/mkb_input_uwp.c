@@ -15,6 +15,9 @@ static int s_invert_y;
 static float s_sprint_speed = 1.0f, s_sprint_time = 0.0f, s_sprint_recover = 0.0f;
 static int s_icon_mode, s_icon_style;
 
+/* F2/F3 fog keys do not exist here: no steps ever accumulate. */
+volatile long g_mkb_fog_steps;
+
 int mkb_enabled(void) { return 0; }
 
 int mkb_native_aim_take(float *yaw, float *pitch)
