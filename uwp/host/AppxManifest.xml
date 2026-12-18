@@ -20,7 +20,7 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>MOH European Assault UWP</DisplayName>
+    <DisplayName>European Assault 1943</DisplayName>
     <PublisherDisplayName>CleiltonBR</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -40,10 +40,10 @@
       Executable="MOHEuropeanAssaultUWP.exe"
       EntryPoint="MOHEuropeanAssaultUWP.App">
       <uap:VisualElements
-        DisplayName="MOH European Assault UWP"
+        DisplayName="European Assault 1943"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png"
-        Description="Port UWP do Medal of Honor: European Assault para Xbox em Developer Mode (host de diagnostico, marco 1)"
+        Description="European Assault 1943 para Xbox em Developer Mode (host de diagnostico, marco 1)"
         BackgroundColor="#0B3D1E"
         ForegroundText="light">
         <uap:DefaultTile

@@ -1,4 +1,4 @@
-MOH European Assault UWP — pacote de diagnostico (marco 1)
+European Assault 1943 — pacote de diagnostico (marco 1)
 ==========================================================
 
 Este pacote ainda NAO e o jogo. Ele prova no seu Xbox, em Developer Mode:
@@ -26,7 +26,7 @@ INSTALAR (pelo celular ou PC, na mesma rede do Xbox)
 
 TESTE CURTO (cerca de 1 minuto)
 -------------------------------
-1. Abra "MOH European Assault UWP" no Dev Home.
+1. Abra "European Assault 1943" no Dev Home.
    Esperado: tela verde-escura com um X grande no centro.
 2. Com o controle conectado, o X fica branco/amarelo.
    Sem controle, o X fica cinza e o fundo pulsa devagar.
