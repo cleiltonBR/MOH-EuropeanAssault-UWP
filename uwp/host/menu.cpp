@@ -93,7 +93,8 @@ void Menu::BuildSections() {
                    { L"Padrão", L"Tático", L"Canhoto" }, 0),
         }},
         { L"Armazenamento", L"LOCAL DO JOGO E SALVAMENTOS", {
-            Action(L"Selecionar Pasta do Jogo", L"Onde estão os dados do seu jogo", "storage.pasta"),
+            Action(L"Selecionar Pasta do Jogo", L"Pasta com default.xbe e DATA", "storage.pasta"),
+            Action(L"Selecionar Arquivo ISO", L"Imagem ISO do seu jogo", "storage.iso"),
             Action(L"Iniciar o Jogo", L"Começar a partida", "storage.jogar"),
             Toggle(L"Salvamento Automático", L"Salvar progresso automaticamente", "storage.autosave", 1),
             Action(L"Ver Espaço Utilizado", L"Dados do jogo, saves e configurações", "storage.espaco"),
@@ -252,6 +253,7 @@ std::string Menu::Update(GamepadButtons buttons, GamepadButtons prev) {
             else if (o.kind == Option::Kind::Action) {
                 if (o.key == "storage.jogar") return "jogar";
                 if (o.key == "storage.pasta") return "armazenamento";
+                if (o.key == "storage.iso") return "iso";
                 m_status = o.label;
             }
         }
