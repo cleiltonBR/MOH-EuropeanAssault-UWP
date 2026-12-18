@@ -100,6 +100,7 @@ class Planned:
     status: str
     detail: str
     insert_before: int | None = None  # 0-based index into the original file
+    actual_file: str | None = None  # resolved file (layout may differ)
 
 
 class ParseError(Exception):
@@ -262,21 +263,56 @@ def count_block(scope_lines: list[str], stripped: tuple[str, ...]) -> int:
 
 
 class Tree:
-    """A gen/ directory with lazily loaded files."""
+    """A gen/ directory with lazily loaded files.
+
+    Layout-agnostic: the private gen may be split as recomp_NNNN.c, a
+    single recompiled.c, or nested in subfolders.  Files are resolved by
+    name anywhere under root, and functions are located by scanning every
+    .c file, so recorded filenames are a hint, not a requirement.
+    """
 
     def __init__(self, root: Path):
         self.root = root
         self._cache: dict[str, list[str] | None] = {}
+        self._paths: dict[str, Path] = {}
+        if root.is_dir():
+            for path in sorted(root.rglob("*")):
+                if path.is_file() and path.suffix in (".c", ".h"):
+                    rel = str(path.relative_to(root))
+                    self._paths.setdefault(path.name, path)
+                    self._paths[rel] = path
+        self._func_index: dict[str, str] | None = None
+
+    def listing(self) -> list[str]:
+        return sorted(self._paths)
 
     def lines(self, filename: str) -> list[str] | None:
         if filename not in self._cache:
-            path = self.root / filename
+            path = self._paths.get(filename) or (self.root / filename)
             self._cache[filename] = (
                 path.read_text(encoding="utf-8", errors="replace").splitlines()
                 if path.is_file()
                 else None
             )
         return self._cache[filename]
+
+    def path_of(self, filename: str) -> Path:
+        return self._paths.get(filename) or (self.root / filename)
+
+    def file_defining(self, function: str) -> str | None:
+        """Relative path of the .c file defining `function`, if any."""
+        if self._func_index is None:
+            self._func_index = {}
+            def_re = re.compile(r"^\s*void\s+(sub_[0-9A-Fa-f]{8})\s*\(\s*void\s*\)")
+            for rel in sorted(set(self._paths.values())):
+                if rel.suffix != ".c":
+                    continue
+                name = str(rel.relative_to(self.root))
+                for line in self.lines(name) or []:
+                    m = def_re.match(line)
+                    if m:
+                        self._func_index.setdefault(m.group(1), name)
+        return self._func_index.get(function)
 
 
 def plan(
@@ -290,27 +326,47 @@ def plan(
     # Resolve each edit's scope (function body or whole file) first, so the
     # exact-line idempotence check is scoped to the right function.
     scopes: dict[int, tuple[list[str], tuple[int, int] | None]] = {}
+    actual: dict[int, str] = {}
     for edit in edits:
-        lines = gen.lines(edit.filename)
-        if lines is None:
-            planned[edit.index] = Planned(
-                edit, STATUS_FAIL, f"{edit.filename} not found in {gen.root}")
+        # Resolve the real file: recorded name first, else wherever the
+        # function is actually defined (single-file or renamed layout).
+        candidates = [edit.filename]
+        if edit.function is not None:
+            defining = gen.file_defining(edit.function)
+            if defining and defining not in candidates:
+                candidates.append(defining)
+        resolved = None
+        for cand in candidates:
+            lines = gen.lines(cand)
+            if lines is None:
+                continue
+            if edit.function is None:
+                resolved = (cand, lines, None)
+                break
+            try:
+                found = find_function(lines, edit.function)
+            except ValueError as exc:
+                planned[edit.index] = Planned(edit, STATUS_FAIL, str(exc))
+                resolved = False
+                break
+            if found is not None:
+                resolved = (cand, lines, found)
+                break
+        if resolved is False:
             continue
-        if edit.function is None:
-            scopes[edit.index] = (lines, None)
-            continue
-        try:
-            found = find_function(lines, edit.function)
-        except ValueError as exc:
-            planned[edit.index] = Planned(edit, STATUS_FAIL, str(exc))
-            continue
-        if found is None:
+        if resolved is None:
             planned[edit.index] = Planned(
                 edit, STATUS_FAIL,
-                f"function {edit.function} not defined in {edit.filename}")
+                f"{edit.filename} / {edit.function} not found under {gen.root}; "
+                f"files present: {', '.join(gen.listing()[:40])}")
             continue
-        start, end = found
-        scopes[edit.index] = (lines[start : end + 1], found)
+        cand, lines, found = resolved
+        actual[edit.index] = cand
+        if found is None:
+            scopes[edit.index] = (lines, None)
+        else:
+            start, end = found
+            scopes[edit.index] = (lines[start : end + 1], found)
 
     # Idempotence, multiplicity-aware: identical code recorded k times for
     # the same function needs k occurrences in that function to be present;
@@ -318,7 +374,7 @@ def plan(
     groups: dict[tuple, list[Edit]] = defaultdict(list)
     for edit in edits:
         if edit.index in scopes:
-            groups[(edit.filename, edit.function, edit.stripped)].append(edit)
+            groups[(actual[edit.index], edit.function, edit.stripped)].append(edit)
     for group in groups.values():
         scope_lines, _ = scopes[group[0].index]
         occurrences = count_block(scope_lines, group[0].stripped)
@@ -338,7 +394,7 @@ def plan(
     for edit in edits:
         if edit.index in planned:
             continue
-        lines = gen.lines(edit.filename)
+        lines = gen.lines(actual[edit.index])
         assert lines is not None  # scope resolution already checked
         _, found = scopes[edit.index]
 
@@ -357,7 +413,8 @@ def plan(
                 continue
             planned[edit.index] = Planned(
                 edit, STATUS_APPLY, "file-scope insertion",
-                insert_before=edit.line - 1)
+                insert_before=edit.line - 1,
+                    actual_file=actual[edit.index])
             continue
 
         assert found is not None
@@ -407,7 +464,8 @@ def plan(
         if reasons:
             detail += "; MANUAL-REVIEW edit forced: " + "; ".join(reasons)
         planned[edit.index] = Planned(
-            edit, STATUS_APPLY, detail, insert_before=target - 1)
+            edit, STATUS_APPLY, detail, insert_before=target - 1,
+            actual_file=actual[edit.index])
 
     return [planned[edit.index] for edit in edits]
 
@@ -417,10 +475,10 @@ def apply_plans(planned: list[Planned], gen: Tree) -> list[str]:
     by_file: dict[str, list[Planned]] = defaultdict(list)
     for item in planned:
         if item.status == STATUS_APPLY:
-            by_file[item.edit.filename].append(item)
+            by_file[item.actual_file or item.edit.filename].append(item)
     written = []
     for filename, items in sorted(by_file.items()):
-        path = gen.root / filename
+        path = gen.path_of(filename)
         raw = path.read_bytes()
         newline = "\r\n" if b"\r\n" in raw else "\n"
         lines = raw.decode("utf-8", errors="replace").splitlines()

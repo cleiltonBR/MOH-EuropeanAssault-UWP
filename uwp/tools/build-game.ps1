@@ -26,8 +26,30 @@ $hostDir = Join-Path $root "uwp\host"
 $work = Join-Path $root "uwp\build-game"
 $layout = Join-Path $work "layout"
 $artifacts = Join-Path $root "artifacts"
+# Layout do gen privado pode diferir do esperado: localizar de verdade.
+# Procura recomp_funcs.h em GenDir, subpastas e pasta pai; lista a arvore
+# (so nomes/tamanhos) no log/anotacao para diagnostico sem expor codigo.
+$genListing = Get-ChildItem $GenDir -Recurse -File -ErrorAction SilentlyContinue |
+    Select-Object -First 80 |
+    ForEach-Object { "$($_.FullName.Substring($GenDir.Length)) ($($_.Length))" }
+Write-Host "M3: arvore do gen em ${GenDir}:`n$($genListing -join "`n")"
 if (-not (Test-Path (Join-Path $GenDir "recomp_funcs.h"))) {
-    throw "GenDir sem recomp_funcs.h: $GenDir"
+    $found = Get-ChildItem $GenDir -Recurse -Filter "recomp_funcs.h" -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $found) {
+        $parent = Split-Path $GenDir -Parent
+        if ($parent) {
+            $found = Get-ChildItem $parent -Recurse -Filter "recomp_funcs.h" -File -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+        }
+    }
+    if ($found) {
+        $GenDir = $found.DirectoryName
+        Write-Host "M3: GenDir real localizado: $GenDir"
+    } else {
+        Write-Host "::error::M3 gen sem recomp_funcs.h; arvore: $($genListing -join ' | ')"
+        throw "GenDir sem recomp_funcs.h: $GenDir"
+    }
 }
 
 # --- reaplicar hand edits no gen (idempotente, falha alto) ---
@@ -63,7 +85,7 @@ $libArgs = ($libs | ForEach-Object { "`"$($_.FullName)`"" }) -join " "
 
 # --- compilar host + jogo + gen num executavel UWP unico ---
 $exe = Join-Path $layout "MOHEuropeanAssaultUWP.exe"
-$genSources = Get-ChildItem $GenDir -Filter "*.c" |
+$genSources = Get-ChildItem $GenDir -Recurse -Filter "*.c" |
     ForEach-Object { "`"$($_.FullName)`"" }
 $gameSrc = Join-Path $root "source\mygame\src"
 $sources = @(

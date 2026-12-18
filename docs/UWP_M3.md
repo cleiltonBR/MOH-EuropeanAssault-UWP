@@ -60,3 +60,16 @@ e ISO), prova = logos/título no Xbox do Cleilton. CI verde não é prova.
    refinamento posterior (não fingir pausa do jogo).
 4. Prova do M3 continua sendo o teste do Cleilton no Xbox:
    instalar, importar a cópia dele (pasta ou ISO), logos/título.
+
+## Run privada #1 e correção de layout (2026-12-18)
+
+Workflow privado criado (commit 97545b0) e run #1 falhou no replay:
+76 edits FAIL, `recomp_*.c`/`recomp_globals.h` ausentes no gen extraído
+e funções não definidas nos arquivos achados — layout interno do gen
+privado difere do esperado. Correção: replay agnóstico de layout
+(resolve o arquivo real de cada função varrendo todos os `.c`; edits já
+aplicados detectados PRESENT por linha exata na função, sem reaplicar;
+provado localmente com gen sintético de arquivo único em subpasta) e
+build-game auto-localizando GenDir + fontes recursivas + árvore do gen
+(só nomes/tamanhos) no log. Pendente redisparar o workflow privado e
+iterar até o artefato sair.
