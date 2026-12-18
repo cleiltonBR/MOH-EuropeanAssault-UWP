@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Manifesto do pacote UWP/Xbox (marco 1: host de diagnóstico).
+  A versão é substituída pelo script de build (0.1.<run>.0) para cada
+  pacote do GitHub Actions poder ser instalado por cima do anterior.
+  O Publisher precisa ser exatamente o subject do certificado que assina
+  o pacote; o script gera um certificado de desenvolvimento autoassinado
+  CN=CleiltonBR em cada build e publica só o .cer (chave pública).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="CleiltonBR.MOHEuropeanAssaultUWP"
+    Publisher="CN=CleiltonBR"
+    Version="0.1.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>MOH European Assault UWP</DisplayName>
+    <PublisherDisplayName>CleiltonBR</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Xbox" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="pt-BR" />
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App"
+      Executable="MOHEuropeanAssaultUWP.exe"
+      EntryPoint="MOHEuropeanAssaultUWP.App">
+      <uap:VisualElements
+        DisplayName="MOH European Assault UWP"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"
+        Description="Port UWP do Medal of Honor: European Assault para Xbox em Developer Mode (host de diagnostico, marco 1)"
+        BackgroundColor="#0B3D1E"
+        ForegroundText="light">
+        <uap:DefaultTile
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\Square71x71Logo.png"
+          Square310x310Logo="Assets\Square310x310Logo.png">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+            <uap:ShowOn Tile="square310x310Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#0B3D1E" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <!--
+    Nenhuma capability por enquanto: controle (Windows.Gaming.Input),
+    Direct3D 11 e a pasta de dados do app não exigem capability.
+    Capabilities novas só entram quando uma funcionalidade real pedir
+    (ex.: acesso a pasta escolhida pelo usuário para os dados do jogo),
+    nunca por precaução.
+  -->
+  <Capabilities>
+  </Capabilities>
+</Package>

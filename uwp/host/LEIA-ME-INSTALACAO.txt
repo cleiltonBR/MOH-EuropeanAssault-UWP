@@ -1,0 +1,41 @@
+MOH European Assault UWP — pacote de diagnostico (marco 1)
+==========================================================
+
+Este pacote ainda NAO e o jogo. Ele prova no seu Xbox, em Developer Mode:
+instalacao do pacote UWP x64, abertura do app, desenho Direct3D 11,
+leitura do controle e escrita de log na pasta de dados do app.
+
+INSTALAR (pelo celular ou PC, na mesma rede do Xbox)
+----------------------------------------------------
+1. No Xbox, entre no Developer Mode (Dev Home) e ative o acesso remoto
+   (Remote Access / Device Portal), anotando usuario, senha e o IP.
+2. No navegador, abra https://IP-DO-XBOX:11443 e entre com esse usuario
+   e senha. O aviso de certificado do navegador e esperado (e o
+   certificado do proprio console).
+3. Em "My games & apps" (Meus jogos e apps), toque em Add (Adicionar),
+   escolha o arquivo MOHEuropeanAssaultUWP_..._x64.appx e confirme.
+   Se o portal pedir certificado/dependencias, adicione tambem o
+   MOHEuropeanAssaultUWP.cer que veio junto. Nao ha dependencias
+   (o executavel usa CRT estatico, sem pacote VCLibs).
+4. Se ja houver uma versao anterior e o portal recusar a atualizacao,
+   desinstale a anterior primeiro (o certificado de desenvolvimento e
+   gerado de novo a cada build) e instale esta.
+5. Opcional, recomendado para os proximos marcos (memoria de jogo):
+   no Device Portal, em Settings, ligue DefaultUWPContentTypeToGame
+   e reinicie o console.
+
+TESTE CURTO (cerca de 1 minuto)
+-------------------------------
+1. Abra "MOH European Assault UWP" no Dev Home.
+   Esperado: tela verde-escura com um X grande no centro.
+2. Com o controle conectado, o X fica branco/amarelo.
+   Sem controle, o X fica cinza e o fundo pulsa devagar.
+3. Aperte A (fundo verde vivo; vibra enquanto segurar), B (vermelho),
+   X (azul) e Y (amarelo). Mexa o analogico esquerdo: o fundo mistura
+   vermelho/verde.
+4. Saia para o Dev Home e volte ao app: ele deve retomar desenhando.
+
+O que me mandar depois: se instalou, se abriu, o que apareceu na tela
+e se os botoes mudaram a cor. Se der erro na instalacao, o texto exato
+do erro no Device Portal ja diz a causa (arquitetura, certificado ou
+capability). Nada aqui prova o jogo ainda — isso e o marco 1.
