@@ -47,8 +47,12 @@ public:
     std::string Update(winrt::Windows::Gaming::Input::GamepadButtons buttons,
                        winrt::Windows::Gaming::Input::GamepadButtons prev);
     void Draw(float width, float height);
+    // Scanout do jogo (M3): frame ARGB do runtime em tela cheia 16:9.
+    void DrawGameFrame(const uint32_t* pixels, uint32_t w, uint32_t h,
+                       float width, float height);
     double Get(const std::string& key, double fallback) const;
     std::wstring StatusLine() const { return m_status; }
+    void SetStatus(const std::wstring& s) { m_status = s; }
 
 private:
     void BuildSections();

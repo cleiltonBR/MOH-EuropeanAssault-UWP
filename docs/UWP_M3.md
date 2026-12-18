@@ -1,0 +1,62 @@
+# European Assault 1943 — Marco M3 (jogo ligando)
+
+Objetivo: host + menu aprovado + runtime UWP + código gerado privado num
+executável único, dados do usuário importados (pasta `default.xbe`+`DATA`
+e ISO), prova = logos/título no Xbox do Cleilton. CI verde não é prova.
+
+## Onde o gen privado está (investigação 2026-12-18)
+
+- Repositório privado `cleiltonBR/MOH-EuropeanAssault-Private`: contém
+  `default.xbe`, `recompilation.zip` (~18 MB) e
+  `recompilation-lote-a.tar.gz.b64.00..03`, além do workflow
+  `private-xbe-recompile.yml` que regenera o gen a partir do XBE com as
+  ferramentas 0.16.0 deste repo (21.149 funções, 255 stubs).
+- **Compatibilidade:** o gen privado é da mesma geração do runtime
+  0.16.0 deste repo — rota mais curta é usar esse gen com este runtime,
+  sem atualizar para 0.19 nem regenerar. O gen do port Android (0.19)
+  fica fora: misturar gerações quebraria ABI/dispatch.
+- O gen **nunca** entra neste repo público. O build completo roda no
+  repo privado: workflow pronto em
+  `docs/private-workflow/uwp-game-package.yml` para criar como
+  `.github/workflows/uwp-game-package.yml` no repo privado (via web —
+  o app do GitHub não tem permissão Workflows). Ele extrai o gen,
+  chama `uwp/tools/build-game.ps1` deste repo e sobe o `.appx` como
+  artefato **privado**.
+
+## Peças prontas neste repo
+
+- `uwp/tools/build-game.ps1`: reaplica hand edits, compila runtime UWP
+  (gate M2), host+menu+importação, `source/mygame/src/*.c` e o gen num
+  executável `/APPCONTAINER` `/MT`, gate de imports, empacota e assina
+  igual ao pacote do menu. Flags do jogo: `/bigobj /volatile:iso`
+  (mesmos motivos do CMake de PC), defines `EA1943_UWP` +
+  `EA1943_FULL_GAME`.
+- `tools/replay_gen_hand_edits.py`: reaplica `source/gen_hand_edits.txt`
+  (76 edits) no gen fresco — 59 inserções automáticas idempotentes por
+  linha exata na função-alvo; **17 são MANUAL-REVIEW** (constantes e
+  condições alteradas, fragmentos) e bloqueiam até aplicação manual ou
+  `--force-manual` após revisão. Atômico: qualquer falha, nada é
+  escrito. Teste sintético 4/4 em `tools/test_replay_gen_hand_edits.py`.
+- `source/mygame/src/main.c`: entrada `ea1943_game_main(game_dir,
+  save_dir)` para o host UWP; dbghelp/MessageBox/save-root de desktop
+  condicionados fora do UWP (log em stderr, saves no app data passado
+  pelo host). Desktop inalterado.
+- Host (`uwp/host/main.cpp` + `game_import.*`): menu Armazenamento
+  importa pasta (`default.xbe`+`DATA`) ou ISO (parser XDVDFS próprio,
+  extrai para o app data) com progresso; "Iniciar o Jogo" sobe a thread
+  do jogo, fade-out da "Dogs of War", scanout do frame do runtime
+  (`xbox_FramebufferUwpFrame`) em tela cheia; botão Menu abre overlay
+  de pausa com a música em volume reduzido.
+- Stubs: classificação em `docs/UWP_STUBS.md`.
+
+## Limites honestos / próximos passos
+
+1. **Workflow privado ainda não criado** (precisa da rota web logada,
+   como no M1) e build completo ainda não rodou — erros de compilação
+   do gen+mygame como UWP só aparecem lá; iterar pelo log da run.
+2. FMV: `video_pump` UWP continua inerte com log (M2); filmes via host
+   (Media Foundation) são o passo seguinte se os logos não aparecerem.
+3. Pausa é overlay + música; suspender as threads guest de verdade é
+   refinamento posterior (não fingir pausa do jogo).
+4. Prova do M3 continua sendo o teste do Cleilton no Xbox:
+   instalar, importar a cópia dele (pasta ou ISO), logos/título.

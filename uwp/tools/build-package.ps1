@@ -52,7 +52,7 @@ $exe = Join-Path $layout "MOHEuropeanAssaultUWP.exe"
 $mainCpp = Join-Path $hostDir "main.cpp"
 $clCmd = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++20 /EHsc /O2 /MT " +
     "/DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE " +
-    "/Fe:`"$exe`" `"$mainCpp`" `"$hostDir\menu.cpp`" " +
+    "/Fe:`"$exe`" `"$mainCpp`" `"$hostDir\menu.cpp`" `"$hostDir\game_import.cpp`" " +
     "/link /APPCONTAINER /SUBSYSTEM:WINDOWS windowsapp.lib d3d11.lib dxgi.lib d2d1.lib dwrite.lib windowscodecs.lib"
 Write-Host "Compilando host UWP x64..."
 & cmd.exe /c $clCmd

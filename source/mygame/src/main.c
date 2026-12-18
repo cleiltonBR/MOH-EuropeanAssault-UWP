@@ -31,7 +31,12 @@
  */
 
 #include <windows.h>
+#ifndef EA1943_UWP
 #include <dbghelp.h>
+#else
+/* Sem dbghelp no container: nomes de simbolo viram endereco puro. */
+typedef struct { unsigned long SizeOfStruct; unsigned long MaxNameLen; char Name[1]; } SYMBOL_INFO;
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -130,8 +135,18 @@ extern ptrdiff_t g_xbox_mem_offset;
  * Run: py -3 -m tools.xbe_parser game/default.xbe
  */
 #define YOUR_GAME_ENTRY_POINT   0x001EF095  /* XBE entry point VA */
+#ifdef EA1943_UWP
+/* M3: o host UWP importa os dados do usuario (pasta default.xbe+DATA ou
+ * ISO extraida) para o app data e passa os caminhos explicitamente. */
+static char g_ea1943_game_dir[1024] = "game";
+static char g_ea1943_xbe_path[1100] = "game\\default.xbe";
+static char g_ea1943_save_dir[1024] = "";
+#define YOUR_GAME_XBE_PATH      g_ea1943_xbe_path
+#define YOUR_GAME_DIR            g_ea1943_game_dir
+#else
 #define YOUR_GAME_XBE_PATH      "game\\default.xbe"
 #define YOUR_GAME_DIR            "game"
+#endif
 
 /* ── Forward declarations ──────────────────────────────────── */
 
@@ -767,11 +782,14 @@ static void crash_name(const char *label, uintptr_t a)
     char buf[sizeof(SYMBOL_INFO) + 256];
     SYMBOL_INFO *sym = (SYMBOL_INFO *)buf;
     DWORD64 disp = 0;
-
     memset(buf, 0, sizeof(buf));
     sym->SizeOfStruct = sizeof(SYMBOL_INFO);
     sym->MaxNameLen = 255;
+#ifndef EA1943_UWP
     if (SymFromAddr(GetCurrentProcess(), (DWORD64)a, &disp, sym))
+#else
+    if (0)
+#endif
         fprintf(stderr, "%s %s+0x%llX\n", label, sym->Name,
                 (unsigned long long)disp);
     else
@@ -785,11 +803,14 @@ static void print_guest_context(void *rip)
     char buf[sizeof(SYMBOL_INFO) + 256];
     SYMBOL_INFO *sym = (SYMBOL_INFO *)buf;
     DWORD64 disp = 0;
-
     memset(buf, 0, sizeof(buf));
     sym->SizeOfStruct = sizeof(SYMBOL_INFO);
     sym->MaxNameLen = 255;
+#ifndef EA1943_UWP
     if (SymFromAddr(GetCurrentProcess(), (DWORD64)(uintptr_t)rip, &disp, sym))
+#else
+    if (0)
+#endif
         fprintf(stderr, "  in %s+0x%llX\n",
                 sym->Name, (unsigned long long)disp);
 
@@ -1018,8 +1039,8 @@ static void pgo_sweep_at_exit(const char *why)
 }
 #endif
 
-int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
-                   LPSTR lpCmdLine, int nCmdShow)
+static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
+                     LPSTR lpCmdLine, int nCmdShow)
 {
     void *xbe_data = NULL;
     size_t xbe_size = 0;
@@ -1121,15 +1142,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Load symbols up front rather than from inside the handler: at fault
      * time the process is already in a bad way, and SymInitialize
      * allocates. Failure is not fatal -- the handler prints no name. */
+#ifndef EA1943_UWP
     SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME);
     SymInitialize(GetCurrentProcess(), NULL, TRUE);
     AddVectoredExceptionHandler(1, veh_handler);
+#endif
 
     /* Step 1: Load XBE */
     if (!load_xbe(YOUR_GAME_XBE_PATH, &xbe_data, &xbe_size)) {
-        MessageBoxA(NULL, "Failed to load default.xbe.\n"
-                    "Place the game files in the 'game' subdirectory.",
-                    "Recomp", MB_ICONERROR);
+        fprintf(stderr, "Failed to load default.xbe from %s\n", YOUR_GAME_XBE_PATH);
         return 1;
     }
     printf("XBE loaded: %zu bytes\n", xbe_size);
@@ -1137,9 +1158,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Step 2: Initialize Xbox memory layout */
     printf("Initializing Xbox memory layout...\n");
     if (!xbox_MemoryLayoutInit(xbe_data, xbe_size)) {
-        MessageBoxA(NULL, "Failed to initialize Xbox memory layout.\n"
-                    "The required virtual address range may be unavailable.",
-                    "Recomp", MB_ICONERROR);
+        fprintf(stderr, "Failed to initialize Xbox memory layout\n");
         free(xbe_data);
         return 1;
     }
@@ -1179,7 +1198,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         char root[MAX_PATH * 4];
         const char *save = NULL;
 
+#ifdef EA1943_UWP
+        if (g_ea1943_save_dir[0])
+            save = g_ea1943_save_dir;
+        else if (0) {
+#else
         if (game_save_root_w(root_w, MAX_PATH)) {
+#endif
             CreateDirectoryW(root_w, NULL);
             migrate_saves_from_appdata(root_w);
             if (WideCharToMultiByte(CP_UTF8, 0, root_w, -1, root, sizeof root, NULL, NULL))
@@ -1355,6 +1380,26 @@ static void migrate_saves_from_appdata(const WCHAR *root)
     fprintf(stderr, "[SAVES] copied saves from %%LOCALAPPDATA%%\\xboxrecomp (old files kept)\n");
 }
 
+#ifdef EA1943_UWP
+/* Entrada do host UWP (thread do jogo): caminhos UTF-8 do app data. */
+int ea1943_game_main(const char *game_dir, const char *save_dir)
+{
+    if (game_dir && *game_dir) {
+        strncpy(g_ea1943_game_dir, game_dir, sizeof(g_ea1943_game_dir) - 1);
+        snprintf(g_ea1943_xbe_path, sizeof(g_ea1943_xbe_path),
+                 "%s\\default.xbe", g_ea1943_game_dir);
+    }
+    if (save_dir)
+        strncpy(g_ea1943_save_dir, save_dir, sizeof(g_ea1943_save_dir) - 1);
+    return game_boot(NULL, NULL, NULL, 0);
+}
+#else
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
+                   LPSTR lpCmdLine, int nCmdShow)
+{
+    return game_boot(hInstance, hPrevInstance, lpCmdLine, nCmdShow);
+}
+
 /* Console entry point (for debugging -- lets you see printf output) */
 int main(int argc, char **argv)
 {
@@ -1362,3 +1407,4 @@ int main(int argc, char **argv)
     (void)argv;
     return WinMain(GetModuleHandle(NULL), NULL, GetCommandLineA(), SW_SHOW);
 }
+#endif

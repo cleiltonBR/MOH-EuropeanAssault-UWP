@@ -466,3 +466,22 @@ void Menu::Draw(float width, float height) {
 }
 
 } // namespace ea1943
+
+void ea1943::Menu::DrawGameFrame(const uint32_t* pixels, uint32_t w, uint32_t h,
+                         float width, float height) {
+    if (!m_ctx || !pixels || !w || !h) return;
+    m_ctx->BeginDraw();
+    m_ctx->Clear(D2D1::ColorF(D2D1::ColorF::Black));
+    winrt::com_ptr<ID2D1Bitmap> bmp;
+    D2D1_BITMAP_PROPERTIES props{};
+    props.pixelFormat = { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE };
+    if (SUCCEEDED(m_ctx->CreateBitmap(D2D1::SizeU(w, h), pixels, w * 4, props, bmp.put()))) {
+        const float scale = std::min(width / w, height / h);
+        const float dw = w * scale, dh = h * scale;
+        m_ctx->DrawBitmap(bmp.get(),
+            D2D1::RectF((width - dw) / 2, (height - dh) / 2,
+                        (width + dw) / 2, (height + dh) / 2),
+            1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+    m_ctx->EndDraw();
+}

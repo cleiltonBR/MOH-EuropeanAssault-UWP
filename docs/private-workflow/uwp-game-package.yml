@@ -1,0 +1,70 @@
+# Workflow do repositorio PRIVADO cleiltonBR/MOH-EuropeanAssault-Private.
+# Criar como .github/workflows/uwp-game-package.yml NESSE repo (via web,
+# o app do GitHub nao tem permissao Workflows). O gen e o XBE nunca saem
+# do repo privado; o artefato .appx tambem fica privado.
+name: UWP game package (private)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-game-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Build complete European Assault 1943 appx
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Check out private gen repository
+        uses: actions/checkout@v4
+        with:
+          path: private-input
+
+      - name: Check out UWP project source
+        uses: actions/checkout@v4
+        with:
+          repository: cleiltonBR/MOH-EuropeanAssault-UWP
+          ref: uwp/port-foundation
+          path: project
+
+      - name: Extract private generated code
+        shell: pwsh
+        run: |
+          $gen = $null
+          if (Test-Path private-input/recompilation.zip) {
+            Expand-Archive private-input/recompilation.zip -DestinationPath gen-extract -Force
+          } else {
+            $parts = Get-ChildItem private-input -Filter "recompilation-lote-*.tar.gz.b64.*" | Sort-Object Name
+            $b64 = ($parts | ForEach-Object { Get-Content $_.FullName -Raw }) -join ""
+            [IO.File]::WriteAllBytes("gen.tar.gz", [Convert]::FromBase64String($b64))
+            New-Item -ItemType Directory -Force gen-extract | Out-Null
+            tar -xzf gen.tar.gz -C gen-extract
+          }
+          $funcs = Get-ChildItem gen-extract -Recurse -Filter recomp_funcs.h | Select-Object -First 1
+          if (-not $funcs) { throw "recomp_funcs.h nao encontrado no gen privado" }
+          $gen = $funcs.Directory.FullName
+          Write-Host "Gen privado: $gen"
+          "GEN_DIR=$gen" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build complete UWP game package
+        shell: pwsh
+        working-directory: project
+        run: .\uwp\tools\build-game.ps1 -GenDir "$env:GEN_DIR" -Version "0.2.${{ github.run_number }}.0"
+
+      - name: Upload appx artifact (private)
+        uses: actions/upload-artifact@v4
+        with:
+          name: european-assault-1943-uwp-x64
+          path: project/artifacts/
+          if-no-files-found: error
+          retention-days: 30

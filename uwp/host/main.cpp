@@ -30,6 +30,8 @@
 
 #include <d3d11_1.h>
 #include "menu.h"
+#include "game_import.h"
+#include <thread>
 #include <dxgi1_2.h>
 
 #include <algorithm>
@@ -50,6 +52,11 @@ using namespace Windows::Media::Core;
 using namespace Windows::Media::Playback;
 using namespace Windows::Storage;
 using namespace Windows::UI::Core;
+
+#ifdef EA1943_FULL_GAME
+extern "C" int ea1943_game_main(const char* game_dir, const char* save_dir);
+extern "C" const uint32_t* xbox_FramebufferUwpFrame(uint32_t* w, uint32_t* h, long* seq);
+#endif
 
 namespace {
 
@@ -425,18 +432,38 @@ private:
             m_prevButtons = buttons;
         }
 
-        // --- menu European Assault 1943 (previa aprovada) ---
-        const std::string action = m_menu.Update(buttons, m_prevButtonsRaw);
+        // --- menu / jogo (M3) ---
+        const bool menuBtn = (buttons & GamepadButtons::Menu) != GamepadButtons::None;
+        const bool menuBtnBefore = (m_prevButtonsRaw & GamepadButtons::Menu) != GamepadButtons::None;
+        if (m_gameRunning && menuBtn && !menuBtnBefore) {
+            m_paused = !m_paused;
+            if (m_paused) OnGamePaused(); else OnGameResumed();
+        }
+        std::string action;
+        if (!m_gameRunning || m_paused)
+            action = m_menu.Update(buttons, m_prevButtonsRaw);
         m_prevButtonsRaw = buttons;
         if (action == "jogar") {
-            OnGameStarted();
-            Log("Menu: iniciar o jogo pedido (runtime entra no marco M3)");
+            StartGame();
         } else if (action == "armazenamento") {
-            Log("Menu: selecionar pasta do jogo pedido (importacao no marco M4)");
+            RunImport(false);
+        } else if (action == "iso") {
+            RunImport(true);
         }
         const float clear[4] = { 0.02f, 0.02f, 0.02f, 1.0f };
         m_context->ClearRenderTargetView(m_rtv.get(), clear);
-        m_menu.Draw(static_cast<float>(m_width), static_cast<float>(m_height));
+#ifdef EA1943_FULL_GAME
+        if (m_gameRunning && !m_paused) {
+            uint32_t fw = 0, fh = 0; long seq = 0;
+            const uint32_t* frame = xbox_FramebufferUwpFrame(&fw, &fh, &seq);
+            if (frame)
+                m_menu.DrawGameFrame(frame, fw, fh,
+                    static_cast<float>(m_width), static_cast<float>(m_height));
+            else
+                m_menu.Draw(static_cast<float>(m_width), static_cast<float>(m_height));
+        } else
+#endif
+            m_menu.Draw(static_cast<float>(m_width), static_cast<float>(m_height));
 
         UpdateMusicFade();
         const HRESULT hr = m_swapChain->Present(1, 0);
@@ -458,6 +485,47 @@ private:
         }
     }
 
+    fire_and_forget RunImport(bool iso)
+    {
+        auto lifetime = get_strong();
+        auto progress = [this](std::wstring msg) {
+            m_menu.SetStatus(msg);
+            Log(winrt::to_string(msg));
+        };
+        const bool ok = iso
+            ? co_await ea1943::game_import::ImportIso(progress)
+            : co_await ea1943::game_import::ImportFolder(progress);
+        if (ok) {
+            m_menu.SetStatus(L"Jogo importado. Pronto para jogar.");
+            TryStartMenuMusic();
+        }
+    }
+
+    void StartGame()
+    {
+        if (m_gameRunning)
+            return;
+        if (!ea1943::game_import::GameDataReady()) {
+            m_menu.SetStatus(L"Importe o jogo primeiro (pasta ou ISO).");
+            Log("Jogar recusado: dados do jogo ainda nao importados");
+            return;
+        }
+#ifdef EA1943_FULL_GAME
+        OnGameStarted();
+        m_gameRunning = true;
+        m_paused = false;
+        const std::string gameDir = winrt::to_string(ea1943::game_import::GameDir());
+        const std::string saveDir = winrt::to_string(ea1943::game_import::SaveDir());
+        Log("Iniciando jogo: " + gameDir);
+        std::thread([gameDir, saveDir] {
+            ea1943_game_main(gameDir.c_str(), saveDir.c_str());
+        }).detach();
+#else
+        m_menu.SetStatus(L"Esta versao e so o menu; o jogo entra no pacote completo.");
+        Log("Jogar: pacote sem EA1943_FULL_GAME (menu apenas)");
+#endif
+    }
+
     CoreWindow m_window{ nullptr };
     com_ptr<ID3D11Device> m_device;
     com_ptr<ID3D11DeviceContext> m_context;
@@ -475,6 +543,8 @@ private:
     GamepadButtons m_prevButtons = GamepadButtons::None;
     MediaPlayer m_music{ nullptr };
     ea1943::Menu m_menu;
+    bool m_gameRunning = false;
+    bool m_paused = false;
     GamepadButtons m_prevButtonsRaw = GamepadButtons::None;
     double m_musicTargetVolume = 0.0;
     MusicState m_musicState = MusicState::Menu;
