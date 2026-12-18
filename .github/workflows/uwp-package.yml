@@ -1,0 +1,41 @@
+name: UWP Xbox package
+
+# Marco 1: host UWP de diagnostico empacotado (.appx x64 assinado) para
+# instalar no Xbox em Developer Mode via Device Portal.
+# Nao contem codigo gerado do jogo nem dados do jogo.
+
+on:
+  push:
+    branches: ["uwp/**"]
+    paths:
+      - "uwp/**"
+      - ".github/workflows/uwp-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Build and pack UWP x64 appx
+    runs-on: windows-2022
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Compile host and pack appx
+        shell: powershell
+        run: |
+          $version = "0.1.${{ github.run_number }}.0"
+          .\uwp\tools\build-package.ps1 -Version $version
+
+      - name: Upload appx artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moh-european-assault-uwp-x64
+          path: artifacts/
+          if-no-files-found: error
