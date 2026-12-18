@@ -21,6 +21,8 @@
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Gaming.Input.h>
+#include <winrt/Windows.Media.Core.h>
+#include <winrt/Windows.Media.Playback.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.UI.Core.h>
 
@@ -40,6 +42,8 @@ using namespace Windows::ApplicationModel;
 using namespace Windows::ApplicationModel::Core;
 using namespace Windows::Foundation;
 using namespace Windows::Gaming::Input;
+using namespace Windows::Media::Core;
+using namespace Windows::Media::Playback;
 using namespace Windows::Storage;
 using namespace Windows::UI::Core;
 
@@ -96,6 +100,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView>
     {
         Log("Load: entryPoint=" + winrt::to_string(entryPoint));
         CreateDeviceResources();
+        TryStartMenuMusic();
     }
 
     void Run()
@@ -143,6 +148,67 @@ private:
     void OnResuming(IInspectable const&, IInspectable const&)
     {
         Log("Resuming");
+    }
+
+    // Musica do menu de selecao de armazenamento: "Dogs of War - Main
+    // Title" (tema principal do jogo), em loop, vinda dos dados do
+    // proprio jogo do usuario. Nenhum audio da EA vai no pacote: o
+    // arquivo e localizado na pasta de dados do app (extraido na
+    // importacao dos dados do jogo, ver docs/UWP_MUSICA_MENU.md) e,
+    // se ainda nao existir, o menu fica em silencio sem travar nada.
+    fire_and_forget TryStartMenuMusic()
+    {
+        auto lifetime = get_strong();
+        const wchar_t* candidates[] = {
+            L"menu-music.mp3", L"menu-music.wav", L"menu-music.wma",
+            L"menu-music.m4a", L"game\\menu-music.mp3",
+            L"game\\menu-music.wav", L"musica-menu.mp3",
+        };
+        for (const wchar_t* name : candidates)
+        {
+            try
+            {
+                auto file = co_await ApplicationData::Current().LocalFolder()
+                                .GetFileAsync(name);
+                m_music = MediaPlayer{};
+                m_music.Source(MediaSource::CreateFromStorageFile(file));
+                m_music.IsLoopingEnabled(true);
+                m_music.Volume(0.0);
+                m_music.Play();
+                m_musicTargetVolume = 0.55; // volume confortavel de menu
+                Log(std::string("Musica do menu tocando em loop: ") +
+                    winrt::to_string(name));
+                co_return;
+            }
+            catch (...)
+            {
+                // candidato ausente: tenta o proximo
+            }
+        }
+        Log("Musica do menu: arquivo ainda nao importado; menu em silencio");
+    }
+
+    // Fade suave de entrada/saida, um passo por frame, sem bloquear a
+    // navegacao com o controle.
+    void UpdateMusicFade()
+    {
+        if (!m_music)
+            return;
+        const double current = m_music.Volume();
+        const double step = 0.55 / 90.0; // ~1,5 s ate o volume do menu
+        if (current < m_musicTargetVolume)
+            m_music.Volume(std::min(m_musicTargetVolume, current + step));
+        else if (current > m_musicTargetVolume)
+        {
+            m_music.Volume(std::max(m_musicTargetVolume, current - step));
+            if (m_musicTargetVolume == 0.0 && m_music.Volume() == 0.0)
+                m_music.Pause();
+        }
+    }
+
+    void StopMenuMusic()
+    {
+        m_musicTargetVolume = 0.0; // fade de saida ao entrar no jogo
     }
 
     void OpenLog()
@@ -347,6 +413,7 @@ private:
         m_context1->ClearView(m_rtv.get(), xColor, rects.data(),
                               static_cast<UINT>(rects.size()));
 
+        UpdateMusicFade();
         const HRESULT hr = m_swapChain->Present(1, 0);
         ++m_frames;
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
@@ -381,6 +448,8 @@ private:
     bool m_resizePending = false;
     bool m_padWasConnected = false;
     GamepadButtons m_prevButtons = GamepadButtons::None;
+    MediaPlayer m_music{ nullptr };
+    double m_musicTargetVolume = 0.0;
     std::uint64_t m_frames = 0;
 };
 
