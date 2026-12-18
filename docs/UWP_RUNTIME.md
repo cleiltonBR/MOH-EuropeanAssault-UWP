@@ -32,7 +32,7 @@ desktop só no Xbox do Cleilton.
 | `src/audio` link | `ole32` | `windowsapp` | Media Foundation continua (WMA→PCM) |
 | `src/d3d` link | `d3dcompiler` | via `#pragma comment(lib)` | `D3DCOMPILER_47` é inbox no UWP; `D3DCompile` em runtime é permitido |
 | `src/d3d` | smoke test offline | fora do alvo UWP | Teste de desktop, não entra no pacote |
-| `src/input` | `mkb_input.c` (raw input mouse/teclado) | fora do alvo UWP | Controle é Windows.Gaming.Input/XInput; mouse/teclado não é caminho do Xbox |
+| `src/input` | `mkb_input.c` (raw input mouse/teclado) | `mkb_input_uwp.c` | Camada desativada (estado documentado de desligado): pad físico passa intacto; contadores de teclas F zerados |
 | `src/kernel` link | `kernel32 gdi32 d3dcompiler` | `bcrypt d3d11 dxguid windowsapp` | Crypto via BCrypt (permitido) |
 | `src/nv2a` link | `kernel32` | `windowsapp` | — |
 | `src/video` link | `ole32 d3dcompiler` | `windowsapp` | FMV via Media Foundation continua |
@@ -54,8 +54,22 @@ fallback waveOut, que já era secundário atrás do XAudio2.
   WAVEFORMATEX, CSIDL). Run #12: `video_pump.c` WNDCLASSA — janela
   desktop; correção em lote acima (apresentador UWP, icon_swap UWP,
   pump/winmm/GDI+/debug keys condicionados).
-- Confirmação final: run verde com gate de link/imports (registrar
-  número aqui ao fechar o M2).
+- Runs #13–#29: link whole-archive iterado símbolo a símbolo
+  (`__acrt_iob_func` → CRT estático explícito no gate; globais do
+  apresentador/mkb; título de janela do replay condicionado; símbolos
+  do código do título — `recomp_lookup`, `recomp_lookup_manual`,
+  `fe_menu_get_pb_state`, `g_fe_cursor` — em
+  `uwp/tools/runtime_gate_stubs.c`, **só do gate, nunca empacotado**;
+  definições reais vêm do código gerado privado no M3).
+- **M2 FECHADO: run #30 verde** (2026-12-18, commit `3744d50`,
+  https://github.com/cleiltonBR/MOH-EuropeanAssault-UWP/actions/runs/50411480266).
+  Runtime inteiro compila com `WINAPI_FAMILY_APP` + `/APPCONTAINER` +
+  `/MT`, linka whole-archive só com libs permitidas e o gate de
+  imports passou: só `api-ms-win-core-*`, `d3d11.dll`,
+  `D3DCOMPILER_47.dll` (inbox UWP) e `KERNEL32.dll` — sem
+  GDI32/WINMM/DBGHELP/CRT dinâmico. Pacote do menu intacto
+  (artefato 3,38 MB). **Nada provado no Xbox** — CI verde não é
+  prova de aparelho; nenhum teste pedido ao usuário nesta etapa.
 
 ## Próximos passos
 
