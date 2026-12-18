@@ -55,6 +55,19 @@ Write-Host "Compilando host UWP x64..."
 if ($LASTEXITCODE -ne 0) { throw "cl.exe falhou com codigo $LASTEXITCODE" }
 if (-not (Test-Path $exe)) { throw "executavel nao foi gerado" }
 
+# --- prova de zero dependencias: imports do executavel ---
+# CRT estatico (/MT) significa nenhuma DLL do Visual C++ na tabela de
+# imports e nenhum pacote Microsoft.VCLibs na instalacao. Se alguma
+# aparecer, o build falha aqui em vez de virar surpresa no Xbox.
+$dumpCmd = "call `"$vcvars`" >nul && dumpbin.exe /nologo /dependents `"$exe`""
+$imports = & cmd.exe /c $dumpCmd
+if ($LASTEXITCODE -ne 0) { throw "dumpbin falhou com codigo $LASTEXITCODE" }
+$importText = ($imports | Out-String)
+Write-Host "Imports do executavel:`n$importText"
+if ($importText -match "VCRUNTIME|MSVCP|api-ms-win-crt|CONCRT") {
+    throw "CRT dinamico detectado nos imports: pacote passaria a exigir Microsoft.VCLibs"
+}
+
 # --- logos do manifesto (gerados; nenhum binario no repo) ---
 Add-Type -AssemblyName System.Drawing
 function New-Logo([string]$Path, [int]$W, [int]$H) {
@@ -116,6 +129,9 @@ Arquitetura: x64
 Tamanho: $size bytes
 SHA-256: $hash
 Conteudo: host UWP de diagnostico (marco 1). Ainda nao contem o jogo.
+Dependencias de instalacao: nenhuma (CRT estatico /MT; sem Microsoft.VCLibs, sem .NET).
+Imports do executavel (dumpbin /dependents):
+$importText
 "@ | Set-Content (Join-Path $artifacts "build-info.txt") -Encoding UTF8
 
 Copy-Item (Join-Path $hostDir "LEIA-ME-INSTALACAO.txt") $artifacts -Force
