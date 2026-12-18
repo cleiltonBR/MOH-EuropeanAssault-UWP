@@ -185,6 +185,8 @@ const uint32_t *xbox_FramebufferUwpFrame(uint32_t *w, uint32_t *h, long *seq)
 
 /* Symbols fb_present.c provided on desktop. */
 volatile LONG g_screenshot_request;
+volatile LONG g_audio_mark; /* F8 marker (apu_vp RECOMP_APU_3D log) */
+volatile int g_show_fps;
 
 void recomp_osd_show(const char *msg)
 {

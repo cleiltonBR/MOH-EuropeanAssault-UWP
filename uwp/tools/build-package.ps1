@@ -132,7 +132,7 @@ Write-Host "OK: $appx ($size bytes)"
 Write-Host "SHA-256: $hash"
 
 # --- Marco M2: runtime compilando como UWP + gate de imports ---
-# (docs/UWP_RUNTIME.md registra APIs condicionadas e substitutos)
+# (docs/UWP_RUNTIME.md registra APIs condicionadas e substitutos.)
 # Compila as bibliotecas do runtime (source/xboxrecomp-0.16.0) com
 # WINAPI_FAMILY=WINAPI_FAMILY_APP e /APPCONTAINER, depois linka TODAS
 # numa DLL de teste (whole-archive) so com libs permitidas. Se alguma
