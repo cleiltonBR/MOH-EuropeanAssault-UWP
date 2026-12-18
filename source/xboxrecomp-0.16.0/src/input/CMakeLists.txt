@@ -14,7 +14,10 @@ target_link_libraries(xbox_input PUBLIC xbox_input_map)
 
 if(WIN32)
     # Mouse+keyboard pad (RECOMP_MKB) reads Win32 raw input.
-    if(NOT XBOXRECOMP_UWP)
+    if(XBOXRECOMP_UWP)
+        # Sem mouse/teclado virtual no Xbox: camada desativada, pad intacto.
+        target_sources(xbox_input PRIVATE mkb_input_uwp.c)
+    else()
         target_sources(xbox_input PRIVATE mkb_input.c)
     endif()
     # mingw-w64's libxinput.a imports XINPUT1_3.dll, the DirectX June 2010
