@@ -17,6 +17,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+trap {
+    Write-Host "::error::build-package failed: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+    exit 1
+}
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $hostDir = Join-Path $root "uwp\host"
 $work = Join-Path $root "uwp\build"
