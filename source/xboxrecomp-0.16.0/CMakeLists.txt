@@ -13,6 +13,15 @@ project(xboxrecomp VERSION 0.14.0 LANGUAGES C)
 #   xbox_apu       - MCPX APU audio emulation (extracted from xemu)
 #   xbox_nv2a      - NV2A GPU emulation (extracted from xemu)
 
+option(XBOXRECOMP_UWP "Build runtime libraries for UWP/Xbox (app container)" OFF)
+if(XBOXRECOMP_UWP)
+    # So APIs da familia APP existem: desktop some dos headers e o
+    # compilador acusa qualquer uso, em vez de falhar no Xbox.
+    add_compile_definitions(WINAPI_FAMILY=WINAPI_FAMILY_APP XBOXRECOMP_UWP=1)
+    add_compile_options(/APPCONTAINER)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 

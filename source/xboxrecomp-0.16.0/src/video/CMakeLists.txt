@@ -15,8 +15,13 @@ target_link_libraries(xbox_video PUBLIC xbox_d3d8 xbox_input xbox_nv2a)
 if(WIN32)
     # gpu_present.c: the framebuffer window's D3D11 presenter.
     target_sources(xbox_video PRIVATE gpu_present.c screen_fx.c)
-    target_link_libraries(xbox_video PUBLIC mfplat mfreadwrite mfuuid mf ole32
-                          d3d11 dxgi dxguid d3dcompiler)
+    if(XBOXRECOMP_UWP)
+        target_link_libraries(xbox_video PUBLIC mfplat mfreadwrite mfuuid mf
+                              d3d11 dxgi dxguid windowsapp)
+    else()
+        target_link_libraries(xbox_video PUBLIC mfplat mfreadwrite mfuuid mf ole32
+                              d3d11 dxgi dxguid d3dcompiler)
+    endif()
 else()
     # The framebuffer window on POSIX hosts: SDL2, on the process main thread
     # (fb_present_sdl.c), which then also pumps the events the game

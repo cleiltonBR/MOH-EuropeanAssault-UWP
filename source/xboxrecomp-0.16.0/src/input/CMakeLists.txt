@@ -14,7 +14,9 @@ target_link_libraries(xbox_input PUBLIC xbox_input_map)
 
 if(WIN32)
     # Mouse+keyboard pad (RECOMP_MKB) reads Win32 raw input.
-    target_sources(xbox_input PRIVATE mkb_input.c)
+    if(NOT XBOXRECOMP_UWP)
+        target_sources(xbox_input PRIVATE mkb_input.c)
+    endif()
     # mingw-w64's libxinput.a imports XINPUT1_3.dll, the DirectX June 2010
     # redistributable: stock Windows 10/11 lacks it and the exe dies with
     # 0xC0000135 before main. Proton ships it, so only native Windows shows

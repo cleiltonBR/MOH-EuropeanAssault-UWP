@@ -130,3 +130,39 @@ Copy-Item (Join-Path $hostDir "LEIA-ME-INSTALACAO.txt") $artifacts -Force
 
 Write-Host "OK: $appx ($size bytes)"
 Write-Host "SHA-256: $hash"
+
+# --- Marco M2: runtime compilando como UWP + gate de imports ---
+# Compila as bibliotecas do runtime (source/xboxrecomp-0.16.0) com
+# WINAPI_FAMILY=WINAPI_FAMILY_APP e /APPCONTAINER, depois linka TODAS
+# numa DLL de teste (whole-archive) so com libs permitidas. Se alguma
+# API de desktop (gdi32/winmm/d3dcompiler/user32 classico etc.) for
+# usada, o link ou o dumpbin acusam aqui, nao no Xbox do Cleilton.
+$runtimeSrc = Join-Path $root "source\xboxrecomp-0.16.0"
+$runtimeBuild = Join-Path $work "runtime-uwp"
+Write-Host "M2: configurando runtime UWP..."
+& cmake -S $runtimeSrc -B $runtimeBuild -G "Visual Studio 17 2022" -A x64 -DXBOXRECOMP_UWP=ON
+if ($LASTEXITCODE -ne 0) { throw "cmake (runtime UWP) falhou com codigo $LASTEXITCODE" }
+Write-Host "M2: compilando bibliotecas do runtime UWP..."
+& cmake --build $runtimeBuild --config Release --parallel
+if ($LASTEXITCODE -ne 0) { throw "build do runtime UWP falhou com codigo $LASTEXITCODE" }
+
+$libs = Get-ChildItem $runtimeBuild -Recurse -Filter "*.lib" |
+    Where-Object { $_.Name -notmatch "^(d3d8_smoke)" }
+Write-Host "M2: bibliotecas geradas: $($libs.Name -join ', ')"
+$whole = ($libs | ForEach-Object { "/WHOLEARCHIVE:`"$($_.FullName)`"" }) -join " "
+$linkTest = Join-Path $work "runtime_link_test.dll"
+$linkCmd = "call `"$vcvars`" >nul && link.exe /nologo /DLL /NOENTRY /APPCONTAINER /MACHINE:X64 " +
+    "/OUT:`"$linkTest`" $whole windowsapp.lib d3d11.lib dxgi.lib dxguid.lib xaudio2_8.lib " +
+    "mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib bcrypt.lib xinput.lib"
+Write-Host "M2: linkando gate whole-archive..."
+& cmd.exe /c $linkCmd
+if ($LASTEXITCODE -ne 0) { throw "gate de link do runtime UWP falhou com codigo $LASTEXITCODE" }
+
+$rtImports = & cmd.exe /c "call `"$vcvars`" >nul && dumpbin.exe /nologo /dependents `"$linkTest`""
+$rtImportText = ($rtImports | Out-String)
+Write-Host "M2: imports do runtime:`n$rtImportText"
+if ($rtImportText -match "GDI32|WINMM|D3DCOMPILER|DBGHELP|VCRUNTIME|MSVCP|api-ms-win-crt") {
+    throw "import proibido no runtime UWP (desktop/CRT dinamico)"
+}
+Add-Content (Join-Path $artifacts "build-info.txt") "`nRuntime UWP (M2): bibliotecas compiladas e gate de link/imports OK.`n$rtImportText"
+Write-Host "M2 OK: runtime UWP compilou e passou no gate de imports"

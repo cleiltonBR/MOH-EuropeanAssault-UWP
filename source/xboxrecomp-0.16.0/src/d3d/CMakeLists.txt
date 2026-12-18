@@ -12,11 +12,17 @@ if(WIN32)
         d3d8_combiners.c
         d3d8_vsh.c
     )
-    target_link_libraries(xbox_d3d8 PUBLIC platform d3d11 dxgi dxguid d3dcompiler)
+    if(XBOXRECOMP_UWP)
+        target_link_libraries(xbox_d3d8 PUBLIC platform d3d11 dxgi dxguid windowsapp)
+    else()
+        target_link_libraries(xbox_d3d8 PUBLIC platform d3d11 dxgi dxguid d3dcompiler)
+    endif()
 
     # Offline smoke test for the pure format layer (no D3D11 device needed).
-    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../tests/d3d8_smoke
+    if(NOT XBOXRECOMP_UWP)
+        add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../tests/d3d8_smoke
                      ${CMAKE_CURRENT_BINARY_DIR}/d3d8_smoke)
+    endif()
 else()
     add_library(xbox_d3d8 STATIC
         d3d8_gl.c
