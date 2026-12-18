@@ -499,6 +499,15 @@ static struct {
  * erro, entao sem XAudio2 o monitor fica sem saida e registra no log,
  * em vez de fingir audio. Ver docs/UWP_RUNTIME.md. */
 typedef void *HWAVEOUT;
+typedef struct {
+    unsigned short wFormatTag;
+    unsigned short nChannels;
+    unsigned long nSamplesPerSec;
+    unsigned long nAvgBytesPerSec;
+    unsigned short nBlockAlign;
+    unsigned short wBitsPerSample;
+    unsigned short cbSize;
+} WAVEFORMATEX;
 typedef unsigned int MMRESULT;
 typedef struct {
     char *lpData;
