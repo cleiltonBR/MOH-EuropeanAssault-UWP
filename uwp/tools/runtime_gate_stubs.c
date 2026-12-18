@@ -21,3 +21,10 @@ void *recomp_lookup_manual(uint32_t xbox_va)
     (void)xbox_va;
     return NULL;
 }
+
+/* nv2a_pb_replay.c: int fe_menu_get_pb_state(void); title front-end
+ * state machine (private title code, M3). -1 = unknown state. */
+int fe_menu_get_pb_state(void)
+{
+    return -1;
+}
