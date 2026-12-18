@@ -1,0 +1,15 @@
+/* Gate-only stubs: symbols the generated game code provides in M3.
+ * This file is linked ONLY into the CI whole-archive link test DLL;
+ * it is never packaged. Each stub returns the documented "not found"
+ * value so the gate proves imports, not gameplay. */
+#include <stdint.h>
+#include <stddef.h>
+
+/* recomp_types.h: recomp_func_t recomp_lookup(uint32_t xbox_va);
+ * NULL = no translated function at that VA. Real definition comes
+ * from the private generated code in M3. */
+void *recomp_lookup(uint32_t xbox_va)
+{
+    (void)xbox_va;
+    return NULL;
+}
