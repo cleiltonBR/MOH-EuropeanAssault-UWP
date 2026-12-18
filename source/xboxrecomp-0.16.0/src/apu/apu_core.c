@@ -490,9 +490,43 @@ static struct {
  * Monitor - Audio output (XAudio2 primary, waveOut fallback)
  * ============================================================ */
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(XBOXRECOMP_UWP)
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
+#elif defined(XBOXRECOMP_UWP)
+/* UWP/Xbox: waveOut (winmm) nao existe no app container. O backend real
+ * e o XAudio2 (xa2_init, acima); este fallback fica inerte e reporta
+ * erro, entao sem XAudio2 o monitor fica sem saida e registra no log,
+ * em vez de fingir audio. Ver docs/UWP_RUNTIME.md. */
+typedef void *HWAVEOUT;
+typedef unsigned int MMRESULT;
+typedef struct {
+    char *lpData;
+    unsigned long dwBufferLength;
+    unsigned long dwBytesRecorded;
+    unsigned long dwUser;
+    unsigned long dwFlags;
+    unsigned long dwLoops;
+    void *lpNext;
+    unsigned long reserved;
+} WAVEHDR;
+#define WAVE_FORMAT_PCM 1
+#define WAVE_MAPPER ((unsigned int)-1)
+#define CALLBACK_NULL 0
+#define MMSYSERR_NOERROR 0
+#define WHDR_DONE 0x00000001
+#define WHDR_INQUEUE 0x00000010
+static MMRESULT waveOutOpen(HWAVEOUT *h, unsigned int d, void *f,
+                            unsigned long a, unsigned long b, unsigned long c)
+{ (void)h; (void)d; (void)f; (void)a; (void)b; (void)c; return 1; }
+static MMRESULT waveOutPrepareHeader(HWAVEOUT h, WAVEHDR *w, unsigned int n)
+{ (void)h; (void)w; (void)n; return 1; }
+static MMRESULT waveOutUnprepareHeader(HWAVEOUT h, WAVEHDR *w, unsigned int n)
+{ (void)h; (void)w; (void)n; return 1; }
+static MMRESULT waveOutWrite(HWAVEOUT h, WAVEHDR *w, unsigned int n)
+{ (void)h; (void)w; (void)n; return 1; }
+static MMRESULT waveOutReset(HWAVEOUT h) { (void)h; return 1; }
+static MMRESULT waveOutClose(HWAVEOUT h) { (void)h; return 1; }
 #endif
 /* On Linux, waveOut* are inert stubs from win32_compat.h: the APU's
  * waveOut fallback path stays inactive and never produces audio. */
