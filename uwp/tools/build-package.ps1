@@ -48,8 +48,8 @@ $exe = Join-Path $layout "MOHEuropeanAssaultUWP.exe"
 $mainCpp = Join-Path $hostDir "main.cpp"
 $clCmd = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /O2 /MT " +
     "/DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE " +
-    "/Fo:`"$work\main.obj`" /Fe:`"$exe`" `"$mainCpp`" " +
-    "/link /APPCONTAINER /SUBSYSTEM:WINDOWS windowsapp.lib d3d11.lib dxgi.lib"
+    "/Fo:`"$work\main.obj`" /Fe:`"$exe`" `"$mainCpp`" `"$hostDir\menu.cpp`" " +
+    "/link /APPCONTAINER /SUBSYSTEM:WINDOWS windowsapp.lib d3d11.lib dxgi.lib d2d1.lib dwrite.lib windowscodecs.lib"
 Write-Host "Compilando host UWP x64..."
 & cmd.exe /c $clCmd
 if ($LASTEXITCODE -ne 0) { throw "cl.exe falhou com codigo $LASTEXITCODE" }
@@ -75,14 +75,14 @@ if ($importText -match "VCRUNTIME|MSVCP|api-ms-win-crt|CONCRT") {
 # aparecer na biblioteca do Xbox com capa e icone como um jogo da loja.
 $assets = Join-Path $layout "Assets"
 $assetSource = Join-Path $hostDir "assets"
-$assetFiles = Get-ChildItem $assetSource -Filter "*.png.b64"
-if ($assetFiles.Count -lt 16) { throw "assets do pacote incompletos: $($assetFiles.Count) arquivos" }
+$assetFiles = Get-ChildItem $assetSource -Filter "*.b64"
+if ($assetFiles.Count -lt 17) { throw "assets do pacote incompletos: $($assetFiles.Count) arquivos" }
 foreach ($asset in $assetFiles) {
     $pngName = $asset.Name -replace '\.b64$', ''
     $bytes = [Convert]::FromBase64String((Get-Content $asset.FullName -Raw))
     [IO.File]::WriteAllBytes((Join-Path $assets $pngName), $bytes)
 }
-Write-Host "Assets decodificados: $($assetFiles.Count) PNGs"
+Write-Host "Assets decodificados: $($assetFiles.Count) imagens"
 
 # --- manifesto com a versao deste build ---
 $manifest = Get-Content (Join-Path $hostDir "AppxManifest.xml") -Raw

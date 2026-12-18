@@ -27,6 +27,7 @@
 #include <winrt/Windows.UI.Core.h>
 
 #include <d3d11_1.h>
+#include "menu.h"
 #include <dxgi1_2.h>
 
 #include <algorithm>
@@ -330,6 +331,17 @@ private:
         Log("D3D11: swap chain da CoreWindow criada " +
             std::to_string(m_width) + "x" + std::to_string(m_height));
         CreateRenderTarget();
+        try {
+            const std::wstring pkg =
+                Windows::ApplicationModel::Package::Current()
+                    .InstalledLocation().Path().c_str();
+            const std::wstring local =
+                ApplicationData::Current().LocalFolder().Path().c_str();
+            m_menu.Init(dxgiDevice.get(), m_swapChain.get(), pkg, local);
+            Log("Menu European Assault 1943 inicializado (previa aprovada)");
+        } catch (...) {
+            Log("Menu: falha ao inicializar Direct2D");
+        }
     }
 
     void CreateRenderTarget()
@@ -364,6 +376,7 @@ private:
             return;
         }
         CreateRenderTarget();
+        m_menu.OnResize(m_swapChain.get());
         Log("ResizeBuffers ok: " + std::to_string(m_width) + "x" + std::to_string(m_height));
     }
 
@@ -409,48 +422,18 @@ private:
             m_prevButtons = buttons;
         }
 
-        // --- cor de fundo ---
-        float r = 0.02f, g = 0.16f, b = 0.05f;
-        if (!padConnected)
-        {
-            const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(m_frames) * 0.03f);
-            g = 0.08f + 0.10f * pulse;
+        // --- menu European Assault 1943 (previa aprovada) ---
+        const std::string action = m_menu.Update(buttons, m_prevButtonsRaw);
+        m_prevButtonsRaw = buttons;
+        if (action == "jogar") {
+            OnGameStarted();
+            Log("Menu: iniciar o jogo pedido (runtime entra no marco M3)");
+        } else if (action == "armazenamento") {
+            Log("Menu: selecionar pasta do jogo pedido (importacao no marco M4)");
         }
-        else
-        {
-            r += static_cast<float>(std::max(0.0, stickX)) * 0.35f;
-            g += static_cast<float>(std::max(0.0, stickY)) * 0.35f;
-            if ((buttons & GamepadButtons::A) != GamepadButtons::None) { r = 0.05f; g = 0.65f; b = 0.10f; }
-            if ((buttons & GamepadButtons::B) != GamepadButtons::None) { r = 0.65f; g = 0.05f; b = 0.05f; }
-            if ((buttons & GamepadButtons::X) != GamepadButtons::None) { r = 0.05f; g = 0.15f; b = 0.70f; }
-            if ((buttons & GamepadButtons::Y) != GamepadButtons::None) { r = 0.75f; g = 0.65f; b = 0.05f; }
-        }
-        const float clear[4] = { r, g, b, 1.0f };
+        const float clear[4] = { 0.02f, 0.02f, 0.02f, 1.0f };
         m_context->ClearRenderTargetView(m_rtv.get(), clear);
-
-        // --- X central (retangulos via ClearView) ---
-        const float xColor[4] = {
-            padConnected ? 1.0f : 0.55f,
-            padConnected ? 0.95f : 0.55f,
-            padConnected ? 0.25f : 0.55f,
-            1.0f,
-        };
-        const int size = std::min(m_width, m_height) / 2;
-        const int cx = m_width / 2;
-        const int cy = m_height / 2;
-        const int thickness = std::max(8, size / 10);
-        std::vector<D3D11_RECT> rects;
-        const int steps = 48;
-        for (int i = 0; i <= steps; ++i)
-        {
-            const int t = -size / 2 + (size * i) / steps;
-            rects.push_back(D3D11_RECT{ cx + t - thickness / 2, cy + t - thickness / 2,
-                                        cx + t + thickness / 2, cy + t + thickness / 2 });
-            rects.push_back(D3D11_RECT{ cx + t - thickness / 2, cy - t - thickness / 2,
-                                        cx + t + thickness / 2, cy - t + thickness / 2 });
-        }
-        m_context1->ClearView(m_rtv.get(), xColor, rects.data(),
-                              static_cast<UINT>(rects.size()));
+        m_menu.Draw(static_cast<float>(m_width), static_cast<float>(m_height));
 
         UpdateMusicFade();
         const HRESULT hr = m_swapChain->Present(1, 0);
@@ -488,6 +471,8 @@ private:
     bool m_padWasConnected = false;
     GamepadButtons m_prevButtons = GamepadButtons::None;
     MediaPlayer m_music{ nullptr };
+    ea1943::Menu m_menu;
+    GamepadButtons m_prevButtonsRaw = GamepadButtons::None;
     double m_musicTargetVolume = 0.0;
     MusicState m_musicState = MusicState::Menu;
     std::uint64_t m_frames = 0;
