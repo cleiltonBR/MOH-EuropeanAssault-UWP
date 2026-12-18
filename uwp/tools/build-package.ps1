@@ -182,7 +182,11 @@ $rtImports = & cmd.exe /c "call `"$vcvars`" >nul && dumpbin.exe /nologo /depende
 $rtImportText = ($rtImports | Out-String)
 Write-Host "M2: imports do runtime:`n$rtImportText"
 if ($rtImportText -match "GDI32|WINMM|DBGHELP|VCRUNTIME|MSVCP|api-ms-win-crt") {
+    $dlls = ($rtImportText -split "`n" | ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -match "\.dll$" }) -join ", "
+    Write-Host "::error::M2 forbidden import in runtime gate DLL: $dlls"
     throw "import proibido no runtime UWP (desktop/CRT dinamico)"
 }
+Write-Host "::notice::M2 runtime imports OK: $(($rtImportText -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match "\.dll$" }) -join ', ')"
 Add-Content (Join-Path $artifacts "build-info.txt") "`nRuntime UWP (M2): bibliotecas compiladas e gate de link/imports OK.`n$rtImportText"
 Write-Host "M2 OK: runtime UWP compilou e passou no gate de imports"
