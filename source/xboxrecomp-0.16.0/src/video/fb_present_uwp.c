@@ -20,7 +20,7 @@
 extern ptrdiff_t xbox_GetMemoryOffset(void);
 /* Log de etapas do host (inicio-jogo.log, flush por linha): presenter
  * fora da bridge kernel -- sem isto uma queda grafica nao nomeia etapa. */
-extern void ea1943_stage_log(const char *msg);
+#include "platform/ea1943_stage_log.h"
 static volatile LONG s_stage_set, s_stage_present, s_stage_stats;
 
 static uint32_t s_fb_va, s_fb_pitch, s_fb_width = 640, s_fb_height = 480;

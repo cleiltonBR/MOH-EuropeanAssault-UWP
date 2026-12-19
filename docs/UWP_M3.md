@@ -591,3 +591,12 @@ inválido, violação de acesso, estouro de pilha, instrução ilegal,
 divisão por zero, fastfail), código + módulo, onde parou (última
 etapa) e próxima ação (fotografar esta tela). Detalhes técnicos
 completos só atrás da rolagem. Uma foto do resumo basta.
+
+Run privada #20 falhou cedo no build do runtime
+("build runtime falhou", sem o erro real). Correcao: declaracao
+central platform/ea1943_stage_log.h + stub fraco no runtime
+(/alternatename no MSVC; membro de lib estatica so entra se
+ninguem definiu -- host real e gate M2 nao duplicam), includes
+dos arquivos instrumentados conferidos, e build-game.ps1 agora
+captura cmake/build do runtime em log e emite as linhas de erro
+reais (C/LNK/MSB/CMake) como ::error::, igual compile/link.

@@ -84,13 +84,34 @@ $sdkBin = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory 
 $makeappx = Join-Path $sdkBin.FullName "x64\makeappx.exe"
 $signtool = Join-Path $sdkBin.FullName "x64\signtool.exe"
 
+function Invoke-Logged([string]$label, [string]$command, [string]$logFile) {
+    & cmd.exe /c "$command > `"$logFile`" 2>&1"
+    $exit = $LASTEXITCODE
+    if (Test-Path $logFile) {
+        $log = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+        if ($log) { Write-Host $log }
+    } else {
+        $log = ""
+        Write-Host "::error::M3 ${label}: log nao foi criado ($logFile); causa original e o codigo de saida $exit do comando, nao a leitura do log."
+    }
+    if ($exit -ne 0) {
+        $errs = (($log -split "`n" | Where-Object {
+            $_ -match "error C[0-9]+|error LNK[0-9]+|error MSB[0-9]+|unresolved external|fatal error|CMake Error" } |
+            Select-Object -First 8) -join " ;; ")
+        if (-not $errs) { $errs = "sem linha de erro no log; codigo $exit" }
+        if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
+        Write-Host "::error::M3 $label falhou (codigo $exit): $errs"
+        throw "$label falhou com codigo $exit"
+    }
+}
+
 # --- runtime UWP (mesmo gate do M2) ---
 $runtimeSrc = Join-Path $root "source\xboxrecomp-0.16.0"
 $runtimeBuild = Join-Path $work "runtime-uwp"
-& cmake -S $runtimeSrc -B $runtimeBuild -G "Visual Studio 17 2022" -A x64 -DXBOXRECOMP_UWP=ON
-if ($LASTEXITCODE -ne 0) { throw "cmake runtime falhou" }
-& cmake --build $runtimeBuild --config Release --parallel
-if ($LASTEXITCODE -ne 0) { throw "build runtime falhou" }
+Invoke-Logged "cmake-runtime" "cmake -S `"$runtimeSrc`" -B `"$runtimeBuild`" -G `"Visual Studio 17 2022`" -A x64 -DXBOXRECOMP_UWP=ON" `
+    (Join-Path $work "cmake_runtime.log")
+Invoke-Logged "build-runtime" "cmake --build `"$runtimeBuild`" --config Release --parallel" `
+    (Join-Path $work "build_runtime.log")
 $libs = Get-ChildItem $runtimeBuild -Recurse -Filter "*.lib" |
     Where-Object { $_.Name -notmatch "^(d3d8_smoke)" }
 
@@ -140,27 +161,6 @@ Write-Rsp $cppRsp (@("/std:c++20", "/Fo`"$objCpp\\`"") + $commonOpts +
     ($cppSources | ForEach-Object { "`"$_`"" }))
 $cRsp = Join-Path $work "compile-c.rsp"
 Write-Rsp $cRsp (@("/Fo`"$objC\\`"") + $commonOpts + ($cSources | ForEach-Object { "`"$_`"" }))
-
-function Invoke-Logged([string]$label, [string]$command, [string]$logFile) {
-    & cmd.exe /c "$command > `"$logFile`" 2>&1"
-    $exit = $LASTEXITCODE
-    if (Test-Path $logFile) {
-        $log = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
-        if ($log) { Write-Host $log }
-    } else {
-        $log = ""
-        Write-Host "::error::M3 ${label}: log nao foi criado ($logFile); causa original e o codigo de saida $exit do comando, nao a leitura do log."
-    }
-    if ($exit -ne 0) {
-        $errs = (($log -split "`n" | Where-Object {
-            $_ -match "error C[0-9]+|error LNK[0-9]+|unresolved external|fatal error" } |
-            Select-Object -First 8) -join " ;; ")
-        if (-not $errs) { $errs = "sem linha de erro no log; codigo $exit" }
-        if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
-        Write-Host "::error::M3 $label falhou (codigo $exit): $errs"
-        throw "$label falhou com codigo $exit"
-    }
-}
 
 Write-Host "M3: compilando host C++..."
 Invoke-Logged "compile-cpp" "call `"$vcvars`" >nul && cl.exe @`"$cppRsp`"" `

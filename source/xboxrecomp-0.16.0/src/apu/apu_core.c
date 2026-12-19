@@ -562,7 +562,7 @@ typedef struct {
 static WaveOutState g_waveout = { 0 };
 
 #ifdef XBOXRECOMP_UWP
-extern void ea1943_stage_log(const char *msg);
+#include "platform/ea1943_stage_log.h"
 #define APU_STAGE(m) ea1943_stage_log(m)
 #else
 #define APU_STAGE(m) ((void)0)
