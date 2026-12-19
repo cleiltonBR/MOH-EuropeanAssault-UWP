@@ -1857,6 +1857,22 @@ static void bridge_HalReturnToFirmware(void)
                     waited);
     }
 
+#ifdef XBOXRECOMP_UWP
+    /* No container, xbox_HalReturnToFirmware termina em ExitProcess:
+     * o app inteiro fecha sem painel e sem atexit (foi o sintoma no
+     * Xbox). O host registra o motivo, volta ao menu com o erro na
+     * tela e encerra so a thread do jogo. */
+    {
+        extern void ea1943_fatal_exit(const char *why, int code);
+        char why[192];
+        snprintf(why, sizeof why,
+                 "O jogo pediu para sair durante o inicio "
+                 "(HalReturnToFirmware, rotina %u). Ele desistiu no "
+                 "boot; ultimas etapas em inicio-jogo.log.",
+                 routine);
+        ea1943_fatal_exit(why, 100 + (int)routine);
+    }
+#endif
     xbox_HalReturnToFirmware(routine);
 }
 

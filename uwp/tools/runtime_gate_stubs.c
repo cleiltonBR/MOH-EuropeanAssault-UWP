@@ -32,3 +32,11 @@ int fe_menu_get_pb_state(void)
 /* nv2a_pb_replay.c: extern int g_fe_cursor; title front-end cursor
  * (private title code, M3). */
 int g_fe_cursor;
+
+/* kernel_bridge.c (UWP): saida fatal guardada do host. No pacote real
+ * quem define e uwp/host/main.cpp; aqui so prova o link do gate. */
+void ea1943_fatal_exit(const char *why, int code)
+{
+    (void)why;
+    (void)code;
+}

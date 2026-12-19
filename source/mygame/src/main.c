@@ -45,6 +45,14 @@ typedef struct { unsigned long SizeOfStruct; unsigned long MaxNameLen; char Name
 #include <math.h>
 
 int game_save_root_w(WCHAR *out, DWORD n);
+#ifdef EA1943_UWP
+/* Log de etapas do host (inicio-jogo.log, flush a cada linha): a
+ * ultima etapa gravada nomeia onde o inicio morreu no Xbox. */
+void ea1943_stage_log(const char *msg);
+#define STAGE(msg) ea1943_stage_log(msg)
+#else
+#define STAGE(msg) ((void)0)
+#endif
 static void migrate_saves_from_appdata(const WCHAR *root);
 
 /* xboxrecomp runtime headers */
@@ -1079,6 +1087,7 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     recomp_exit_hook_set2(pgo_sweep_at_exit);
 #endif
 
+    STAGE("jogo: game_boot entrou");
     rs_startup();      /* recomp_settings.ini -> the environment (frame rate, resolution, fullscreen, Super Accuracy) */
     rs_install();      /* the Credits item of Options opens the Recomp Settings screen */
 
@@ -1167,6 +1176,7 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     if (!getenv("RECOMP_APU_LAG_LOOP"))
         _putenv("RECOMP_APU_LAG_LOOP=2400");
 
+    STAGE("jogo: rs_startup/rs_install e ambiente ok");
     printf("=== YOUR_GAME_NAME - Static Recompilation ===\n");
     printf("Loading XBE...\n");
 
@@ -1181,20 +1191,26 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 #endif
 
     /* Step 1: Load XBE */
+    STAGE("jogo: abrindo default.xbe");
     if (!load_xbe(YOUR_GAME_XBE_PATH, &xbe_data, &xbe_size)) {
+        STAGE("jogo: FALHOU abrir/ler default.xbe");
         fprintf(stderr, "Failed to load default.xbe from %s\n", YOUR_GAME_XBE_PATH);
         return 1;
     }
     printf("XBE loaded: %zu bytes\n", xbe_size);
+    { char b[96]; snprintf(b, sizeof b, "jogo: XBE aberto (%zu bytes)", xbe_size); STAGE(b); }
 
     /* Step 2: Initialize Xbox memory layout */
     printf("Initializing Xbox memory layout...\n");
+    STAGE("jogo: inicializando memoria do Xbox (mapa/mirrors)");
     if (!xbox_MemoryLayoutInit(xbe_data, xbe_size)) {
+        STAGE("jogo: FALHOU inicializar memoria do Xbox");
         fprintf(stderr, "Failed to initialize Xbox memory layout\n");
         free(xbe_data);
         return 1;
     }
 
+    STAGE("jogo: memoria do Xbox ok");
     g_xbox_mem_offset = xbox_GetMemoryOffset();
     printf("Xbox memory mapped. Offset: 0x%llX\n", (unsigned long long)g_xbox_mem_offset);
 
@@ -1219,9 +1235,11 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         xbox_OhciInit();
     }
 
+    STAGE("jogo: APU/OHCI ok; inicializando kernel");
     /* Step 3: Initialize Xbox kernel */
     printf("Initializing Xbox kernel replacement...\n");
     xbox_kernel_init();
+    STAGE("jogo: kernel ok");
 
     /* Step 4: Set game directory for file I/O path translation */
     {
@@ -1244,10 +1262,13 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         }
         xbox_path_init(YOUR_GAME_DIR, save);
     }
+    STAGE("jogo: caminhos de arquivo ok");
 
     /* Step 5: Initialize kernel bridge (thunk table in Xbox memory) */
     printf("Initializing kernel bridge...\n");
+    STAGE("jogo: inicializando kernel bridge");
     xbox_kernel_bridge_init();
+    STAGE("jogo: kernel bridge ok");
 
     /* Step 6: Initialize stack */
     g_esp = XBOX_STACK_TOP;
@@ -1295,12 +1316,15 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      * does nothing while appearing to be set. */
     xbox_WatchdogStart();
     game_sampler_start();
+    STAGE("jogo: dispatch/watchdog ok");
 
     /* Step 7: Call the recompiled entry point */
     printf("\nStarting game...\n");
     fflush(stdout);
+    STAGE("jogo: chamando entry point do guest (logos a seguir)");
 
     xbe_entry_point();
+    STAGE("jogo: entry point do guest retornou");
 
     printf("\nGame returned. Cleaning up...\n");
 
@@ -1416,6 +1440,7 @@ static void migrate_saves_from_appdata(const WCHAR *root)
 /* Entrada do host UWP (thread do jogo): caminhos UTF-8 do app data. */
 int ea1943_game_main(const char *game_dir, const char *save_dir)
 {
+    STAGE("jogo: ea1943_game_main entrou");
     fprintf(stderr, "[BOOT-UWP] ea1943_game_main game_dir=%s save_dir=%s\n",
             game_dir ? game_dir : "(null)", save_dir ? save_dir : "(null)");
     if (game_dir && *game_dir) {

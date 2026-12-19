@@ -291,3 +291,48 @@ Correção/instrumentação entregue:
 
 Próximo teste dele decide a causa: iniciar de novo; se fechar,
 reabrir e abrir Armazenamento > Ver Último Erro / Log e fotografar.
+
+## Diagnóstico não gravou nada (0.2.11.0) — correção
+
+Relato: Iniciar fechou o app de novo; ao reabrir, Ver Último Erro/Log
+disse "nenhuma falha registrada" e "jogo ainda não foi iniciado".
+Importação pasta XBE 100% já provada. Ou seja: a instrumentação da
+0.2.11.0 não gravou nada — defeito nosso, não do console dele.
+
+Auditoria do porquê (código, não chute):
+- stdout/stderr eram redirecionados com **dois `_wfreopen_s` para o
+  mesmo arquivo**: o segundo abre com compartilhamento incompatível,
+  falha e fecha o stream — stderr, onde o boot escreve
+  (`[BOOT-UWP]` é a primeira linha da thread), morria calado. E
+  nenhum marcador era gravado antes de criar a thread do jogo: morte
+  sem exceção tratável (`ExitProcess` do runtime, kill do sistema)
+  não deixava prova nem do toque em Iniciar.
+- `WriteLastError` usava `std::ofstream` (aloca; pode falhar com a
+  pilha estourada) e só era chamado de filtro de exceção/terminate/
+  atexit — nenhum dos três roda num `ExitProcess` (ex.:
+  HalReturnToFirmware quando o título desiste no boot, KeBugCheck).
+
+Correção entregue:
+- **Log de etapas `inicio-jogo.log`** no app data, uma linha por
+  etapa com `WriteFile+FlushFileBuffers+CloseHandle`: toque em
+  Iniciar (host, antes da thread), pré-condições, thread criada/
+  entrou, `ea1943_game_main`, XBE aberto (tamanho), memória, kernel,
+  caminhos, bridge, dispatch, entry point do guest. A última linha
+  sempre nomeia onde morreu, mesmo com kill do sistema.
+- stdout/stderr: **um único HANDLE** (`CreateFileW` +
+  `_open_osfhandle` + `_dup2` para fds 1 e 2), sem buffer; sucesso/
+  falha do redirecionamento também vira etapa no log.
+- `ultimo-erro.txt` por `CreateFileW/WriteFile/Flush` diretos;
+  VEH adicional registra stack overflow/fastfail/illegal/div-zero,
+  que nem sempre passam pelo filtro de não tratadas no container.
+- **Guarda no HalReturnToFirmware** (runtime, `XBOXRECOMP_UWP`): em
+  vez de `ExitProcess` fechando o app, chama `ea1943_fatal_exit` do
+  host — grava o motivo, volta ao menu com painel de erro e encerra
+  só a thread do jogo (estado do runtime inutilizável; painel pede
+  reabrir o app para tentar de novo). Stub no gate M2.
+- Tela Ver Último Erro/Log agora mostra última falha + etapas do
+  início + saída do jogo; painel "O jogo terminou" inclui o motivo.
+
+Não declarado resolvido: prova é o próximo teste dele — iniciar; se
+não entrar nos logos, a tela de último erro tem que mostrar a etapa
+onde parou (fotografar).

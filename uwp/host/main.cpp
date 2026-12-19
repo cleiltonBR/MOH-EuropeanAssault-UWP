@@ -42,6 +42,9 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <fcntl.h>
+#include <io.h>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -63,28 +66,68 @@ extern "C" const uint32_t* xbox_FramebufferUwpFrame(uint32_t* w, uint32_t* h, lo
 
 namespace {
 
-// --- captura de falhas (o app nao fecha mais em silencio) ---
-// ultimo-erro.txt no app data: codigo/endereco/modulo da excecao nao
-// tratada ou do terminate; lido na proxima abertura e exibido em
-// Armazenamento > Ver Ultimo Erro / Log. stdout/stderr do runtime e
-// do jogo vao para jogo-saida.log (antes se perdiam no UWP).
+// --- captura de falhas + log de etapas (o app nao fecha em silencio) ---
+// 0.2.11.0 provou que o diagnostico anterior nao gravava nada no Xbox:
+// ultimo-erro.txt vazio e jogo-saida.log vazio apos o app fechar no
+// Iniciar. Causas plausiveis no codigo antigo, todas corrigidas aqui:
+//  1. stdout e stderr redirecionados com DOIS _wfreopen_s para o MESMO
+//     arquivo: o segundo abre com compartilhamento incompativel, falha
+//     e fecha o stream -- stderr (onde o boot escreve) morria calado.
+//     Agora um unico HANDLE via CreateFileW, _open_osfhandle e _dup2
+//     para os fds 1 e 2: os dois streams escrevem no mesmo arquivo.
+//  2. Nenhum marcador era gravado ANTES de criar a thread do jogo: se o
+//     processo morria sem excecao tratavel (ExitProcess do runtime,
+//     kill do sistema), nao sobrava prova nem de que Iniciar foi
+//     apertado. Agora inicio-jogo.log recebe cada etapa com
+//     WriteFile+FlushFileBuffers+CloseHandle, do toque em Iniciar ate
+//     o entry point do guest: a ultima linha nomeia onde morreu.
+//  3. WriteLastError usava std::ofstream (aloca; pode falhar com a
+//     pilha estourada). Agora e CreateFileW/WriteFile/Flush diretos.
+// ultimo-erro.txt: codigo/endereco/modulo da falha; inicio-jogo.log:
+// etapas; jogo-saida.log: stdout/stderr do runtime e do jogo. Tudo no
+// app data, exibido em Armazenamento > Ver Ultimo Erro / Log.
 std::wstring g_localFolder;
 std::atomic<bool> g_gameThreadDone{false};
 std::atomic<int> g_gameThreadCode{0};
 std::atomic<bool> g_gameStarted{false};
+std::mutex g_stageMutex;
 
-void WriteLastError(const std::string& text)
+std::string Timestamp(); // definida abaixo
+
+void WriteFileUtf8(const std::wstring& path, const std::string& text,
+                   bool append)
 {
     if (g_localFolder.empty())
         return;
-    std::ofstream f(g_localFolder + L"\\ultimo-erro.txt",
-                    std::ios::trunc);
-    if (f)
-        f << text << "\n";
-    std::ofstream log(g_localFolder + L"\\moh-uwp-diagnostic.log",
-                      std::ios::app);
-    if (log)
-        log << "[FALHA] " << text << "\n";
+    HANDLE h = CreateFileW(path.c_str(),
+                           append ? FILE_APPEND_DATA : GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           append ? OPEN_ALWAYS : CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    DWORD written = 0;
+    WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &written,
+              nullptr);
+    FlushFileBuffers(h);
+    CloseHandle(h);
+}
+
+void WriteLastError(const std::string& text)
+{
+    WriteFileUtf8(g_localFolder + L"\\ultimo-erro.txt", text + "\n", false);
+    WriteFileUtf8(g_localFolder + L"\\inicio-jogo.log",
+                  "[" + Timestamp() + "] FALHA: " + text + "\n", true);
+}
+
+// Log de etapas do inicio do jogo: uma linha por etapa, gravada e
+// descarregada na hora. Chamavel de qualquer thread (host, thread do
+// jogo, runtime via ea1943_stage_log).
+void StageLog(const std::string& text)
+{
+    std::lock_guard<std::mutex> lock(g_stageMutex);
+    WriteFileUtf8(g_localFolder + L"\\inicio-jogo.log",
+                  "[" + Timestamp() + "] " + text + "\n", true);
 }
 
 std::string ModuleOf(void* addr)
@@ -121,6 +164,27 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+// Codigos que nem sempre passam pelo filtro de nao tratadas no
+// container (pilha estourada, fastfail): registra e deixa seguir.
+LONG WINAPI FatalVeh(EXCEPTION_POINTERS* info)
+{
+    const DWORD code = info && info->ExceptionRecord
+                           ? info->ExceptionRecord->ExceptionCode : 0;
+    if (code == 0xC00000FD /* stack overflow */ ||
+        code == 0xC0000409 /* fastfail */ ||
+        code == 0xC000001D /* illegal instruction */ ||
+        code == 0xC0000094 /* integer divide by zero */)
+    {
+        char buf[512]{};
+        void* addr = info->ExceptionRecord->ExceptionAddress;
+        std::snprintf(buf, sizeof(buf),
+                      "Exceção fatal: código 0x%08lX em 0x%p (%s).",
+                      code, addr, ModuleOf(addr).c_str());
+        WriteLastError(buf);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 void TerminateHandler()
 {
     WriteLastError("std::terminate: o jogo abortou (excecao C++ nao "
@@ -132,6 +196,7 @@ void InstallCrashCapture(const std::wstring& localFolder)
 {
     g_localFolder = localFolder;
     SetUnhandledExceptionFilter(UnhandledFilter);
+    AddVectoredExceptionHandler(0, FatalVeh);
     std::atexit([] {
         if (g_gameStarted.load())
             WriteLastError("O processo saiu via exit() com o jogo em "
@@ -139,13 +204,35 @@ void InstallCrashCapture(const std::wstring& localFolder)
                            "jogo). Ultimas linhas em jogo-saida.log.");
     });
     std::set_terminate(TerminateHandler);
-    // Saida do runtime/jogo (printf/fprintf) para arquivo no app data.
+    StageLog("host: captura de falhas instalada");
+    // Saida do runtime/jogo (printf/fprintf) para arquivo no app data:
+    // UM handle compartilhado pelos fds 1 e 2 (ver comentario no topo).
     const std::wstring out = localFolder + L"\\jogo-saida.log";
-    FILE* f = nullptr;
-    if (_wfreopen_s(&f, out.c_str(), L"a", stdout) == 0 && f)
-        setvbuf(stdout, nullptr, _IONBF, 0);
-    if (_wfreopen_s(&f, out.c_str(), L"a", stderr) == 0 && f)
-        setvbuf(stderr, nullptr, _IONBF, 0);
+    HANDLE h = CreateFileW(out.c_str(), FILE_APPEND_DATA,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        StageLog("host: FALHOU abrir jogo-saida.log, erro " +
+                 std::to_string(GetLastError()));
+        return;
+    }
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h),
+                                   _O_APPEND | _O_BINARY);
+    if (fd < 0)
+    {
+        StageLog("host: FALHOU _open_osfhandle para jogo-saida.log");
+        CloseHandle(h);
+        return;
+    }
+    const int r1 = _dup2(fd, 1);
+    const int r2 = _dup2(fd, 2);
+    if (fd > 2)
+        _close(fd);
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    StageLog(std::string("host: stdout/stderr -> jogo-saida.log ") +
+             (r1 == 0 && r2 == 0 ? "ok" : "FALHOU dup2"));
 }
 
 std::vector<std::wstring> TailLines(const std::wstring& path, size_t maxLines)
@@ -583,6 +670,9 @@ private:
                 L"Últimas linhas do registro do jogo:",
                 L"",
             };
+            auto err = TailLines(g_localFolder + L"\\ultimo-erro.txt", 3);
+            lines.insert(lines.end(), err.begin(), err.end());
+            lines.push_back(L"Para tentar de novo, feche e reabra o app.");
             auto tail = TailLines(g_localFolder + L"\\jogo-saida.log", 12);
             if (tail.empty())
                 lines.push_back(L"(sem saída registrada)");
@@ -651,18 +741,27 @@ private:
             lines.insert(lines.end(), err.begin(), err.end());
         }
         lines.push_back(L"");
-        lines.push_back(L"Registro do jogo (ultimas linhas):");
-        auto tail = TailLines(g_localFolder + L"\\jogo-saida.log", 12);
+        lines.push_back(L"Etapas do início do jogo (última = onde parou):");
+        auto stages = TailLines(g_localFolder + L"\\inicio-jogo.log", 14);
+        if (stages.empty())
+            lines.push_back(L"(nenhuma tentativa de início registrada)");
+        lines.insert(lines.end(), stages.begin(), stages.end());
+        lines.push_back(L"");
+        lines.push_back(L"Registro do jogo (últimas linhas):");
+        auto tail = TailLines(g_localFolder + L"\\jogo-saida.log", 8);
         if (tail.empty())
-            lines.push_back(L"(jogo ainda não foi iniciado)");
+            lines.push_back(L"(sem saída do jogo registrada)");
         lines.insert(lines.end(), tail.begin(), tail.end());
         m_menu.ShowMessage(L"Último erro / log", lines);
     }
 
     void StartGame()
     {
-        if (m_gameRunning)
+        StageLog("host: Iniciar o Jogo apertado");
+        if (m_gameRunning) {
+            StageLog("host: ja havia jogo em execucao; ignorado");
             return;
+        }
         const std::wstring problem =
             ea1943::game_import::GameDataProblem();
         if (!problem.empty()) {
@@ -671,6 +770,8 @@ private:
                                 L"Depois de importar, volte aqui e "
                                 L"escolha Iniciar o Jogo."});
             Log("Jogar recusado: " + winrt::to_string(problem));
+            StageLog("host: pre-condicoes recusaram: " +
+                     winrt::to_string(problem));
             return;
         }
 #ifdef EA1943_FULL_GAME
@@ -690,16 +791,23 @@ private:
                  L"dados do app. Verifique o espaço livre do console "
                  L"e tente de novo."});
             Log("Jogar recusado: SaveDir falhou");
+            StageLog("host: SaveDir falhou");
             return;
         }
         Log("Iniciando jogo: " + gameDir);
+        StageLog("host: pre-condicoes ok; game_dir=" + gameDir +
+                 " save_dir=" + saveDir);
         g_gameStarted.store(true);
         g_gameThreadDone.store(false);
         g_gameThreadCode.store(0);
+        StageLog("host: criando thread do jogo");
         std::thread([gameDir, saveDir] {
+            StageLog("jogo: thread entrou; chamando ea1943_game_main");
             int code = -1;
             try {
                 code = ea1943_game_main(gameDir.c_str(), saveDir.c_str());
+                StageLog("jogo: ea1943_game_main retornou codigo " +
+                         std::to_string(code));
             } catch (...) {
                 WriteLastError("Exceção C++ na thread do jogo.");
                 code = -2;
@@ -739,6 +847,26 @@ private:
 };
 
 } // namespace
+
+// Pontes para o jogo/runtime (C): log de etapas e saida fatal guardada.
+// ea1943_fatal_exit substitui os ExitProcess do runtime no UWP (ex.:
+// HalReturnToFirmware quando o titulo desiste no boot): registra o
+// motivo, avisa o host para voltar ao menu com painel de erro e encerra
+// SO a thread do jogo -- o app nao fecha mais sem dizer por que. O
+// estado do runtime fica inutilizavel depois disso; iniciar de novo
+// pede reabrir o app (o painel diz isso).
+extern "C" void ea1943_stage_log(const char* msg)
+{
+    StageLog(msg ? msg : "(etapa sem texto)");
+}
+
+extern "C" void ea1943_fatal_exit(const char* why, int code)
+{
+    WriteLastError(why ? why : "Saida fatal do jogo sem motivo.");
+    g_gameThreadCode.store(code);
+    g_gameThreadDone.store(true);
+    ExitThread(static_cast<DWORD>(code));
+}
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
