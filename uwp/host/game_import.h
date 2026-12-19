@@ -99,4 +99,13 @@ std::wstring GameDir();
 // (erro nunca silencioso; o chamador decide como mostrar/logar).
 std::wstring SaveDir();
 
+// Pasta externa escolhida pelo usuário (SSD externo): saves, config
+// editável e texturas customizadas futuras moram lá. Acesso via
+// FolderPicker + FutureAccessList (token persistente entre versões).
+winrt::Windows::Foundation::IAsyncOperation<bool> ChooseExternalFolder(
+    ProgressCallback progress);
+std::wstring ExternalDir();          // caminho escolhido ou vazio
+void ClearExternalFolder();          // volta ao armazenamento interno
+std::wstring TexturesDir();          // externa\texturas ou interna
+
 } // namespace ea1943::game_import

@@ -517,3 +517,43 @@ Agora a abertura detecta default.xbe (XBEH) + DATA e mostra
 sem reimportar. Detecção pelos arquivos, sem depender de marcador.
 
 Não declarado resolvido: prova continua sendo logos/título no Xbox.
+
+## Pasta externa selecionável (SSD) — pedido do Cleilton
+
+Armazenamento > "Pasta Externa (SSD)": FolderPicker do sistema +
+FutureAccessList (token "ea1943-externa", persiste entre versões com
+a mesma identidade do pacote). Cria saves/, texturas/ e config/ na
+pasta escolhida; SaveDir passa a apontar para <externa>/saves,
+settings.ini para <externa>/config/settings.ini (editável no SSD) e
+TexturesDir para <externa>/texturas (texturas customizadas futuras).
+"Usar Armazenamento Interno" limpa token e marcador e volta ao
+LocalFolder. Se o SSD não estiver conectado, ExternalDir devolve
+vazio e tudo cai para o interno sem quebrar. Limite real do
+container: o acesso é só à pasta que ele escolher no seletor (sem
+capability ampla de disco); caminho bruto fora dela continua negado.
+
+## Tipo App/Jogo no Dev Mode — limitação provada, sem fingir
+
+Ele define o pacote como "jogo" no Dev Home, mas ao instalar versão
+nova por cima volta a "app". Investigação: a classificação App/Game
+de pacote sideload NÃO vem do manifesto — é preferência do Dev
+Home/Device Portal por pacote instalado (Microsoft Learn, "What's
+new for UWP on Xbox One": em Dev Home, Games & Apps > View > App
+details > mudar o tipo para App/Game; e "Device Portal for Xbox":
+a preferência é do console). Não há elemento de manifesto
+(TargetDeviceFamily Windows.Xbox já declarado, categoria, extensão)
+que fixe "jogo" para sideload; a capability restrita
+expandedResources concede recursos de Game Mode mas é concedida por
+título via ID@Xbox/Partner Center e pacote mirando Xbox com ela é
+rejeitado em certificação — não é a chave da listagem e não foi
+declarada (risco de instalação sem prova de efeito na listagem).
+
+Solução persistente do lado do console (documentada pela Microsoft
+em "Device Portal for Xbox", Preference Settings): no Device Portal
+> Settings > marcar "Treat UWP apps as games by default" — todos os
+pacotes UWP passam a ser identificados como jogos (com mais
+recursos), inclusive após instalar versão nova por cima. É a rota
+que resolve o pedido dele sem depender de redefinir a cada versão.
+
+Resolução 1440p testada por ele sem iniciar: não é defeito gráfico —
+o crash é no boot, antes de desenhar qualquer frame.

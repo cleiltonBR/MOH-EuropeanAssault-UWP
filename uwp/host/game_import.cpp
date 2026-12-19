@@ -9,6 +9,7 @@
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Pickers.h>
 #include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Storage.AccessCache.h>
 
 #include <algorithm>
 #include <array>
@@ -1019,9 +1020,87 @@ std::wstring GameDir()
     return LocalFolderPath() + L"\\" + kGameFolderName;
 }
 
+namespace {
+std::wstring ExternalPathFile() { return LocalFolderPath() + L"\\pasta-externa.txt"; }
+} // namespace
+
+std::wstring ExternalDir()
+{
+    std::wifstream in(ExternalPathFile());
+    std::wstring path;
+    std::getline(in, path);
+    if (path.empty()) return L"";
+    std::error_code ec;
+    return std::filesystem::is_directory(path, ec) ? path : L"";
+}
+
+void ClearExternalFolder()
+{
+    std::error_code ec;
+    std::filesystem::remove(ExternalPathFile(), ec);
+    try {
+        auto fal = AccessCache::StorageApplicationPermissions::FutureAccessList();
+        if (fal.ContainsItem(L"ea1943-externa")) fal.Remove(L"ea1943-externa");
+    } catch (...) {}
+}
+
+IAsyncOperation<bool> ChooseExternalFolder(ProgressCallback progress)
+{
+    StorageFolder folder{ nullptr };
+    try {
+        FolderPicker picker;
+        picker.SuggestedStartLocation(PickerLocationId::ComputerFolder);
+        picker.FileTypeFilter().Append(L"*");
+        folder = co_await picker.PickSingleFolderAsync();
+    } catch (...) {
+        Report(progress, L"Não foi possível abrir o seletor: " +
+                             DescribeError(std::current_exception()));
+        co_return false;
+    }
+    if (!folder) {
+        Report(progress, L"Seleção cancelada: nenhuma pasta escolhida.");
+        co_return false;
+    }
+    try {
+        // Token persistente: o acesso sobrevive a fechar o app e a
+        // instalar versão nova por cima (mesma identidade do pacote).
+        AccessCache::StorageApplicationPermissions::FutureAccessList()
+            .AddOrReplace(L"ea1943-externa", folder);
+        const std::wstring path(folder.Path().c_str());
+        for (const wchar_t* sub : { L"saves", L"texturas", L"config" }) {
+            std::error_code ec;
+            std::filesystem::create_directories(
+                std::filesystem::path(path) / sub, ec);
+        }
+        std::wofstream out(ExternalPathFile(), std::ios::trunc);
+        out << path;
+        Report(progress, L"Pasta externa definida: " + path +
+            L" (saves, texturas e config vão para lá).");
+        co_return true;
+    } catch (...) {
+        Report(progress, L"Não foi possível usar essa pasta: " +
+                             DescribeError(std::current_exception()));
+        co_return false;
+    }
+}
+
+std::wstring TexturesDir()
+{
+    const std::wstring ext = ExternalDir();
+    std::wstring path = ext.empty()
+        ? LocalFolderPath() + L"\\texturas"
+        : ext + L"\\texturas";
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path), ec);
+    return path;
+}
+
 std::wstring SaveDir()
 {
-    std::wstring path = LocalFolderPath() + L"\\" + kSavesFolderName;
+    const std::wstring ext = ExternalDir();
+    std::wstring path = ext.empty()
+        ? LocalFolderPath() + L"\\" + kSavesFolderName
+        : ext + L"\\" + kSavesFolderName;
     // Lança filesystem_error se não conseguir criar (documentado no .h).
     std::filesystem::create_directories(std::filesystem::path(path));
     return path;

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 
 using namespace winrt;
@@ -98,6 +99,8 @@ void Menu::BuildSections() {
             Action(L"Selecionar Arquivo ISO", L"Imagem ISO do seu jogo", "storage.iso"),
             Action(L"Iniciar o Jogo", L"Começar a partida", "storage.jogar"),
             Toggle(L"Salvamento Automático", L"Salvar progresso automaticamente", "storage.autosave", 1),
+            Action(L"Pasta Externa (SSD)", L"Saves, texturas e config no SSD externo", "storage.externa"),
+            Action(L"Usar Armazenamento Interno", L"Voltar saves/config para o Xbox", "storage.interna"),
             Action(L"Ver Espaço Utilizado", L"Dados do jogo, saves e configurações", "storage.espaco"),
             Action(L"Ver Último Erro / Log", L"Última falha e registro do jogo", "storage.log"),
         }},
@@ -165,11 +168,28 @@ double Menu::Get(const std::string& key, double fallback) const {
     return it == m_values.end() ? fallback : it->second;
 }
 
+
+// settings.ini mora na pasta externa (config\settings.ini, editável
+// no SSD) quando ela está definida; senão no LocalFolder.
+std::wstring SettingsPath(const std::wstring& localFolder) {
+    std::wifstream marker(localFolder + L"\\pasta-externa.txt");
+    std::wstring ext; std::getline(marker, ext);
+    if (!ext.empty()) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(ext, ec)) {
+            std::filesystem::create_directories(
+                std::filesystem::path(ext) / L"config", ec);
+            return ext + L"\\config\\settings.ini";
+        }
+    }
+    return localFolder + L"\\settings.ini";
+}
+
 void Menu::LoadSettings() {
     for (auto& s : m_sections)
         for (auto& o : s.options)
             if (!o.key.empty()) m_values[o.key] = o.def;
-    std::ifstream in(m_localFolder + L"\\settings.ini");
+    std::ifstream in(SettingsPath(m_localFolder));
     std::string line;
     while (std::getline(in, line)) {
         auto eq = line.find('=');
@@ -180,7 +200,7 @@ void Menu::LoadSettings() {
 }
 
 void Menu::SaveSettings() {
-    std::ofstream out(m_localFolder + L"\\settings.ini", std::ios::trunc);
+    std::ofstream out(SettingsPath(m_localFolder), std::ios::trunc);
     for (auto& [k, v] : m_values) out << k << "=" << v << "\n";
 }
 
@@ -286,6 +306,8 @@ std::string Menu::Update(GamepadButtons buttons, GamepadButtons prev) {
                 if (o.key == "storage.pasta") return "armazenamento";
                 if (o.key == "storage.iso") return "iso";
                 if (o.key == "storage.log") return "log";
+                if (o.key == "storage.externa") return "externa";
+                if (o.key == "storage.interna") return "interna";
                 m_status = o.label;
             }
         }

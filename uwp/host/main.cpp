@@ -697,6 +697,11 @@ private:
             RunImport(true);
         } else if (action == "log") {
             ShowLastErrorLog();
+        } else if (action == "externa") {
+            RunChooseExternal();
+        } else if (action == "interna") {
+            ea1943::game_import::ClearExternalFolder();
+            m_menu.SetStatus(L"Armazenamento interno em uso (saves/config no Xbox).");
         }
         if (m_gameRunning && g_gameThreadDone.load()) {
             m_gameRunning = false;
@@ -770,6 +775,16 @@ private:
             m_menu.SetStatus(L"Jogo importado. Pronto para jogar.");
             TryStartMenuMusic();
         }
+    }
+
+    fire_and_forget RunChooseExternal()
+    {
+        auto lifetime = get_strong();
+        auto progress = [this](std::wstring msg) {
+            m_menu.SetStatus(msg);
+            Log(winrt::to_string(msg));
+        };
+        co_await ea1943::game_import::ChooseExternalFolder(progress);
     }
 
     void ShowLastErrorLog()
