@@ -819,9 +819,21 @@ private:
             pinned.push_back(L"Última falha:");
             pinned.insert(pinned.end(), err.begin(), err.end());
         }
-        pinned.push_back(L"");
-        lines.push_back(L"Etapas do início do jogo (última = onde parou):");
+        // Primeira tela sem rolar (pedido do Cleilton: foto unica tem
+        // que bastar): falha + ultima etapa + ultimas ~8 chamadas
+        // FIXAS no topo; rolagem so para o historico completo abaixo.
         auto stages = TailLines(g_localFolder + L"\\inicio-jogo.log", 40);
+        if (!stages.empty()) {
+            pinned.push_back(L"Última etapa (onde parou):");
+            pinned.push_back(stages.back());
+            pinned.push_back(L"Últimas chamadas/etapas:");
+            const size_t from = stages.size() > 8 ? stages.size() - 8 : 0;
+            pinned.insert(pinned.end(), stages.begin() + from,
+                          stages.end());
+        }
+        pinned.push_back(L"");
+        lines.push_back(L"Histórico completo (rolar):");
+        lines.push_back(L"Etapas do início do jogo:");
         if (stages.empty())
             lines.push_back(L"(nenhuma tentativa de início registrada)");
         lines.insert(lines.end(), stages.begin(), stages.end());

@@ -581,3 +581,7 @@ de 1–8 bytes/pixel é recusado no presenter (leitura além do
 framebuffer derrubaria o processo). Painel Último erro/log: código
 da última falha FIXO no topo, fora da rolagem — a foto sempre
 captura. Nada declarado resolvido sem logos/título no Xbox.
+Painel (precisão do Cleilton): primeira tela já mostra o essencial
+sem rolar — código/módulo da falha + última etapa + últimas ~8
+chamadas, fixos no topo; rolagem só para o histórico completo.
+Foto única basta.
