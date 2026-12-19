@@ -253,7 +253,12 @@ static int samp_cmp(const void *a, const void *b)
 }
 
 #ifdef EA1943_UWP
+/* Sampler desktop desligado no container (SuspendThread/GetThreadContext
+ * de outra thread nao sao familia APP): dump e thread viram no-op, e
+ * game_sampler_start nem aloca nem cria thread. Diagnostico apenas;
+ * gameplay nao passa por aqui. */
 static void samp_dump(void) { }
+static DWORD WINAPI samp_thread(LPVOID arg) { (void)arg; return 0; }
 #else
 static void samp_dump(void)
 {
@@ -383,6 +388,9 @@ static DWORD WINAPI samp_thread(LPVOID arg)
 #endif
 static void game_sampler_start(void)
 {
+#ifdef EA1943_UWP
+    return; /* sampler desktop desligado no Xbox (ver samp_thread) */
+#else
     const char *e = getenv("RECOMP_SAMPLE");
     int hz = e ? atoi(e) : 0, c;
     if (hz <= 0)
@@ -399,6 +407,7 @@ static void game_sampler_start(void)
     CloseHandle(CreateThread(NULL, 0, samp_thread, (LPVOID)(intptr_t)hz, 0, NULL));
     fprintf(stderr, "[SAMPLE] waiting for the game loop, then %d samples a second"
             " -> samples_game.txt\n", hz);
+#endif
 }
 
 /* RECOMP_PIN_GAME=<n>: the game loop runs alone on physical core n (counting from 0; both its hardware

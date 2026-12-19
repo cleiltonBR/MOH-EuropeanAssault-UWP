@@ -175,3 +175,20 @@ pelo log da run. Prova continua sendo logos/título no Xbox.
   (diagnósticos desktop) desligados sob `EA1943_UWP`.
 - Pendente: redisparar o workflow privado e iterar o próximo erro,
   se houver. Nada provado no Xbox; gen/XBE só no repo privado.
+
+## Run privada #7 e referência órfã do sampler
+
+- Job `package` falhou em `source/mygame/src/main.c(399)`:
+  `error C2065 'samp_thread' undeclared` — a definição do sampler
+  desktop estava fora sob `EA1943_UWP`, mas o uso em
+  `game_sampler_start` (CreateThread) não.
+- Correção: stub UWP `samp_thread` no-op ao lado do `samp_dump`
+  (mesmo padrão de `hitch_thread`) e `game_sampler_start` retorna
+  cedo no UWP, sem alocar nem criar thread — diagnóstico desktop,
+  gameplay não passa por aqui.
+- Varredura completa de `main.c` e `mygame/src/*.c` por símbolos
+  definidos em blocos condicionados fora no UWP (samp, hitch,
+  pinning, tlhelp, dbghelp, settings): nenhum outro uso órfão —
+  os demais já têm stub/uso condicionado.
+- Pendente: redisparar o workflow privado. Nada provado no Xbox;
+  gen/XBE só no repo privado.
