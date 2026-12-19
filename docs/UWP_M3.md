@@ -102,3 +102,23 @@ Rota decidida e implementada:
 Pendente: colar o workflow atualizado no repo privado via web
 (rota logada) e redisparar; iterar erros de compilação do gen fresco
 pelo log da run. Prova continua sendo logos/título no Xbox.
+
+## Run privada #4 e correção da linha de comando
+
+- Job `gen`: **sucesso** — gen fresco completo gerado, artefato privado
+  `ea1943-fresh-gen`.
+- Job `package`: falhou com "The command line is too long" ao compilar o
+  executável completo (host+runtime+jogo+gen) numa única linha `cl.exe`
+  com centenas de fontes; erro secundário ao ler `game_build.log`
+  inexistente mascarava a causa.
+- Correção em `uwp/tools/build-game.ps1`: compilação em objetos e link
+  via arquivos de resposta (`compile-cpp.rsp`, `compile-c.rsp`,
+  `link.rsp`) — listas de fontes/objetos/libs fora da linha de comando;
+  pastas de objetos separadas C++/C (host `main.cpp` × jogo `main.c`);
+  `/MP` para compilar o gen em paralelo; contagem de objetos conferida
+  contra fontes. Tratamento de erro refeito (`Invoke-Logged`): log
+  ausente reporta a causa original (código de saída), nunca mascara;
+  anotações `::error::` com as primeiras linhas de erro reais
+  (C/LNK/unresolved/fatal).
+- Pendente: redisparar o workflow privado e iterar o próximo erro, se
+  houver. Nada provado no Xbox.

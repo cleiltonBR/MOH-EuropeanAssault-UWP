@@ -93,40 +93,80 @@ if ($LASTEXITCODE -ne 0) { throw "cmake runtime falhou" }
 if ($LASTEXITCODE -ne 0) { throw "build runtime falhou" }
 $libs = Get-ChildItem $runtimeBuild -Recurse -Filter "*.lib" |
     Where-Object { $_.Name -notmatch "^(d3d8_smoke)" }
-$libArgs = ($libs | ForEach-Object { "`"$($_.FullName)`"" }) -join " "
 
 # --- compilar host + jogo + gen num executavel UWP unico ---
+# Linha de comando do Windows tem limite (~32k): com centenas de fontes do
+# gen, tudo vai em arquivos de resposta (@rsp) — cl e link leem as listas
+# do arquivo, nao da linha de comando. Compila em objetos, depois linka.
 $exe = Join-Path $layout "MOHEuropeanAssaultUWP.exe"
-$genSources = Get-ChildItem $GenDir -Recurse -Filter "*.c" |
-    ForEach-Object { "`"$($_.FullName)`"" }
+$objCpp = Join-Path $work "obj-cpp"
+$objC = Join-Path $work "obj-c"
+# Pastas separadas: host main.cpp e jogo main.c gerariam o mesmo main.obj.
+New-Item -ItemType Directory -Force -Path $objCpp, $objC | Out-Null
+$genSources = @(Get-ChildItem $GenDir -Recurse -Filter "*.c" |
+    ForEach-Object { $_.FullName })
 $gameSrc = Join-Path $root "source\mygame\src"
-$sources = @(
-    "`"$hostDir\main.cpp`"", "`"$hostDir\menu.cpp`"", "`"$hostDir\game_import.cpp`"",
-    "`"$gameSrc\main.c`"", "`"$gameSrc\recomp_manual.c`"",
-    "`"$gameSrc\game_patches.c`"", "`"$gameSrc\recomp_settings.c`""
-) + $genSources
-$includes = "/I`"$gameSrc`" /I`"$gameSrc\recomp`" /I`"$GenDir`" /I`"$runtimeSrc\include`""
-# /bigobj + /volatile:iso: mesmos motivos do CMake do port de PC.
-$clCmd = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++20 /EHsc /O2 /MT /bigobj /volatile:iso " +
-    "/DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE " +
-    "/DEA1943_UWP /DEA1943_FULL_GAME /DWINAPI_FAMILY=WINAPI_FAMILY_APP " +
-    "$includes /Fe:`"$exe`" $($sources -join ' ') " +
-    "/link /APPCONTAINER /SUBSYSTEM:WINDOWS /LARGEADDRESSAWARE $libArgs " +
-    "windowsapp.lib d3d11.lib dxgi.lib dxguid.lib d2d1.lib dwrite.lib windowscodecs.lib " +
-    "xaudio2_8.lib mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib bcrypt.lib xinput.lib"
-Write-Host "M3: compilando executavel completo (host+runtime+jogo+gen)..."
-$logFile = Join-Path $work "game_build.log"
-& cmd.exe /c "$clCmd > `"$logFile`" 2>&1"
-$buildExit = $LASTEXITCODE
-$log = Get-Content $logFile -Raw
-Write-Host $log
-if ($buildExit -ne 0) {
-    $errs = (($log -split "`n" | Where-Object { $_ -match "error C[0-9]+|unresolved external" } |
-        Select-Object -First 5) -join " ;; ")
-    if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
-    Write-Host "::error::M3 build errors: $errs"
-    throw "build completo falhou com codigo $buildExit"
+$cppSources = @("$hostDir\main.cpp", "$hostDir\menu.cpp", "$hostDir\game_import.cpp")
+$cSources = @("$gameSrc\main.c", "$gameSrc\recomp_manual.c",
+              "$gameSrc\game_patches.c", "$gameSrc\recomp_settings.c") + $genSources
+Write-Host "M3: fontes: $($cppSources.Count) C++ + $($cSources.Count) C (gen: $($genSources.Count))"
+$commonOpts = @("/nologo", "/EHsc", "/O2", "/MT", "/bigobj", "/volatile:iso", "/MP",
+    "/DWIN32_LEAN_AND_MEAN", "/DNOMINMAX", "/DUNICODE", "/D_UNICODE",
+    "/DEA1943_UWP", "/DEA1943_FULL_GAME", "/DWINAPI_FAMILY=WINAPI_FAMILY_APP",
+    "/I`"$gameSrc`"", "/I`"$gameSrc\recomp`"", "/I`"$GenDir`"",
+    "/I`"$runtimeSrc\include`"", "/c")
+function Write-Rsp([string]$path, [string[]]$lines) {
+    # ASCII: caminhos do runner sao ASCII; cl/link leem rsp sem BOM.
+    [IO.File]::WriteAllLines($path, $lines, [Text.Encoding]::ASCII)
 }
+$cppRsp = Join-Path $work "compile-cpp.rsp"
+Write-Rsp $cppRsp (@("/std:c++20", "/Fo`"$objCpp\\`"") + $commonOpts +
+    ($cppSources | ForEach-Object { "`"$_`"" }))
+$cRsp = Join-Path $work "compile-c.rsp"
+Write-Rsp $cRsp (@("/Fo`"$objC\\`"") + $commonOpts + ($cSources | ForEach-Object { "`"$_`"" }))
+
+function Invoke-Logged([string]$label, [string]$command, [string]$logFile) {
+    & cmd.exe /c "$command > `"$logFile`" 2>&1"
+    $exit = $LASTEXITCODE
+    if (Test-Path $logFile) {
+        $log = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+        if ($log) { Write-Host $log }
+    } else {
+        $log = ""
+        Write-Host "::error::M3 ${label}: log nao foi criado ($logFile); causa original e o codigo de saida $exit do comando, nao a leitura do log."
+    }
+    if ($exit -ne 0) {
+        $errs = (($log -split "`n" | Where-Object {
+            $_ -match "error C[0-9]+|error LNK[0-9]+|unresolved external|fatal error" } |
+            Select-Object -First 8) -join " ;; ")
+        if (-not $errs) { $errs = "sem linha de erro no log; codigo $exit" }
+        if ($errs.Length -gt 6000) { $errs = $errs.Substring(0, 6000) }
+        Write-Host "::error::M3 $label falhou (codigo $exit): $errs"
+        throw "$label falhou com codigo $exit"
+    }
+}
+
+Write-Host "M3: compilando host C++..."
+Invoke-Logged "compile-cpp" "call `"$vcvars`" >nul && cl.exe @`"$cppRsp`"" `
+    (Join-Path $work "compile_cpp.log")
+Write-Host "M3: compilando jogo + gen C..."
+Invoke-Logged "compile-c" "call `"$vcvars`" >nul && cl.exe @`"$cRsp`"" `
+    (Join-Path $work "compile_c.log")
+
+$objs = @(Get-ChildItem $objCpp, $objC -Filter "*.obj" | ForEach-Object { "`"$($_.FullName)`"" })
+if ($objs.Count -lt ($cppSources.Count + $cSources.Count)) {
+    throw "objetos gerados ($($objs.Count)) menos que fontes ($($cppSources.Count + $cSources.Count))"
+}
+$linkRsp = Join-Path $work "link.rsp"
+Write-Rsp $linkRsp (@("/nologo", "/APPCONTAINER", "/SUBSYSTEM:WINDOWS",
+    "/LARGEADDRESSAWARE", "/OUT:`"$exe`"") + $objs +
+    @($libs | ForEach-Object { "`"$($_.FullName)`"" }) +
+    @("windowsapp.lib", "d3d11.lib", "dxgi.lib", "dxguid.lib", "d2d1.lib",
+      "dwrite.lib", "windowscodecs.lib", "xaudio2_8.lib", "mfplat.lib",
+      "mfreadwrite.lib", "mfuuid.lib", "mf.lib", "bcrypt.lib", "xinput.lib"))
+Write-Host "M3: linkando executavel completo ($($objs.Count) objetos)..."
+Invoke-Logged "link" "call `"$vcvars`" >nul && link.exe @`"$linkRsp`"" `
+    (Join-Path $work "link.log")
 
 # --- gate de imports (zero dependencia, sem desktop) ---
 $imports = & cmd.exe /c "call `"$vcvars`" >nul && dumpbin.exe /nologo /dependents `"$exe`""
