@@ -13,7 +13,12 @@
 
 param(
     [Parameter(Mandatory = $true)][string]$GenDir,
-    [string]$Version = "0.2.0.0"
+    [string]$Version = "0.2.0.0",
+    # Primeira prova com gen fresco: compila SEM os hand edits do port PC
+    # (76 edits, maioria diagnosticos/experimentos; replay por linha
+    # absoluta nao casa com gen de outra geracao). Comportamento original
+    # do jogo; edits funcionais voltam depois, um a um.
+    [switch]$SkipHandEdits
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,10 +58,17 @@ if (-not (Test-Path (Join-Path $GenDir "recomp_funcs.h"))) {
 }
 
 # --- reaplicar hand edits no gen (idempotente, falha alto) ---
-Write-Host "M3: reaplicando gen_hand_edits.txt..."
-& python (Join-Path $root "tools\replay_gen_hand_edits.py") $GenDir `
-    --edits (Join-Path $root "source\gen_hand_edits.txt")
-if ($LASTEXITCODE -ne 0) { throw "replay de hand edits falhou" }
+if ($SkipHandEdits) {
+    Write-Host "M3: -SkipHandEdits: hand edits do port PC PULADOS nesta prova."
+    Write-Host "M3: motivo: gen fresco completo gerado no workflow privado;"
+    Write-Host "M3: replay por linha absoluta nao casa com esta geracao de gen."
+    Write-Host "M3: comportamento original do jogo; edits funcionais voltam depois."
+} else {
+    Write-Host "M3: reaplicando gen_hand_edits.txt..."
+    & python (Join-Path $root "tools\replay_gen_hand_edits.py") $GenDir `
+        --edits (Join-Path $root "source\gen_hand_edits.txt")
+    if ($LASTEXITCODE -ne 0) { throw "replay de hand edits falhou" }
+}
 
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $layout, $artifacts | Out-Null
@@ -160,6 +172,7 @@ Arquitetura: x64
 Tamanho: $size bytes
 SHA-256: $hash
 Conteudo: European Assault 1943 COMPLETO (menu + runtime + jogo recompilado).
+Hand edits: $(if ($SkipHandEdits) { "pulados nesta prova (gen fresco, comportamento original)" } else { "reaplicados" })
 Dados do jogo: importados pelo usuario no app (pasta default.xbe+DATA ou ISO).
 Dependencias: nenhuma (CRT estatico /MT).
 Imports:

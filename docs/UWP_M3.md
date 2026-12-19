@@ -73,3 +73,32 @@ provado localmente com gen sintético de arquivo único em subpasta) e
 build-game auto-localizando GenDir + fontes recursivas + árvore do gen
 (só nomes/tamanhos) no log. Pendente redisparar o workflow privado e
 iterar até o artefato sair.
+
+## Bloqueio do gen resolvido: gen fresco + sem hand edits (2026-12-18)
+
+Run privada #3 falhou no replay: gen parcial guardado no repo privado
+(`recompilation.zip` até `recomp_0021`, lote-a até `recomp_0025`) +
+linhas absolutas de outra geração de gen. Os 76 hand edits são
+majoritariamente diagnósticos/experimentos do port PC (AI-TUNING,
+CORPSE-EXPERIMENT, HIT-DBG, IMPACT-DBG, SHOT-PROBE...) e alguns
+funcionais (MOVIE-SKIP, FIRE-RATE, BLOOD, LOD, EMITTER-CAP, SCREEN-FX).
+
+Rota decidida e implementada:
+- `docs/private-workflow/uwp-game-package.yml` agora tem dois jobs:
+  `gen` (ubuntu-latest) gera o gen **completo fresco** do `default.xbe`
+  com as mesmas etapas/ferramentas do `private-xbe-recompile.yml`
+  (xbe_parser → disasm → func_id → abi_analysis → recomp `--all
+  --split 250`, Python 3.11 + capstone — tudo disponível no runner,
+  nenhuma ferramenta extra necessária) e sobe como artefato privado
+  `ea1943-fresh-gen` (7 dias); `package` (windows-2022) baixa o gen e
+  compila com `-SkipHandEdits`.
+- `uwp/tools/build-game.ps1` aceita `-SkipHandEdits`: registra no log
+  e no `build-info.txt` que os edits foram pulados e por quê.
+  Comportamento original do jogo na primeira prova; edits funcionais
+  voltam depois, um a um, com replay por função/offset relativo —
+  nunca por linha absoluta de outra geração.
+- Gen/XBE continuam só no repo privado; nada disso entra neste repo.
+
+Pendente: colar o workflow atualizado no repo privado via web
+(rota logada) e redisparar; iterar erros de compilação do gen fresco
+pelo log da run. Prova continua sendo logos/título no Xbox.

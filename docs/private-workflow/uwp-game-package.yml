@@ -1,7 +1,16 @@
-# Workflow do repositorio PRIVADO cleiltonBR/MOH-EuropeanAssault-Private.
-# Criar como .github/workflows/uwp-game-package.yml NESSE repo (via web,
-# o app do GitHub nao tem permissao Workflows). O gen e o XBE nunca saem
-# do repo privado; o artefato .appx tambem fica privado.
+# Workflow do repositório PRIVADO cleiltonBR/MOH-EuropeanAssault-Private.
+# Criar/atualizar como .github/workflows/uwp-game-package.yml NESSE repo
+# (via web — o app do GitHub não tem permissão Workflows). O gen e o XBE
+# nunca saem do repo privado; o artefato .appx também fica privado.
+#
+# Rota decidida (2026-12-18): os gen parciais guardados no repo privado
+# (recompilation.zip / lote-a) não casam com os hand edits por linha
+# absoluta de outra geração. Então este workflow GERA o gen completo
+# fresco a partir do default.xbe (mesmas etapas do
+# private-xbe-recompile.yml, ferramentas 0.16.0 do repo público) e
+# compila SEM hand edits na primeira prova (-SkipHandEdits):
+# comportamento original do jogo. Edits funcionais voltam depois, um a
+# um, com replay por função/offset relativo.
 name: UWP game package (private)
 
 on:
@@ -15,12 +24,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  package:
-    name: Build complete European Assault 1943 appx
-    runs-on: windows-2022
-    timeout-minutes: 120
+  gen:
+    name: Generate complete gen from private XBE
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
     steps:
-      - name: Check out private gen repository
+      - name: Check out private XBE repository
         uses: actions/checkout@v4
         with:
           path: private-input
@@ -32,34 +41,114 @@ jobs:
           ref: uwp/port-foundation
           path: project
 
-      - name: Extract private generated code
-        shell: pwsh
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install analysis dependency
+        run: python -m pip install --upgrade pip capstone
+
+      - name: Verify private XBE
         run: |
-          $gen = $null
-          if (Test-Path private-input/recompilation.zip) {
-            Expand-Archive private-input/recompilation.zip -DestinationPath gen-extract -Force
-          } else {
-            $parts = Get-ChildItem private-input -Filter "recompilation-lote-*.tar.gz.b64.*" | Sort-Object Name
-            $b64 = ($parts | ForEach-Object { Get-Content $_.FullName -Raw }) -join ""
-            [IO.File]::WriteAllBytes("gen.tar.gz", [Convert]::FromBase64String($b64))
-            New-Item -ItemType Directory -Force gen-extract | Out-Null
-            tar -xzf gen.tar.gz -C gen-extract
-          }
-          $funcs = Get-ChildItem gen-extract -Recurse -Filter recomp_funcs.h | Select-Object -First 1
-          if (-not $funcs) { throw "recomp_funcs.h nao encontrado no gen privado" }
-          $gen = $funcs.Directory.FullName
-          Write-Host "Gen privado: $gen"
-          "GEN_DIR=$gen" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          test -s private-input/default.xbe
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p = Path("private-input/default.xbe")
+          data = p.read_bytes()
+          print(f"Private XBE present: {len(data)} bytes")
+          print(f"SHA256: {hashlib.sha256(data).hexdigest()}")
+          if data[:4] != b"XBEH":
+              raise SystemExit("Input is not a valid XBEH executable")
+          PY
+
+      - name: Parse XBE
+        working-directory: project/source/xboxrecomp-0.16.0
+        run: |
+          mkdir -p ../../analysis
+          python -m tools.xbe_parser ../../../private-input/default.xbe --json ../../analysis/moh_analysis.json
+
+      - name: Disassemble executable section
+        working-directory: project/source/xboxrecomp-0.16.0
+        run: |
+          mkdir -p ../../analysis/disasm
+          python -m tools.disasm ../../../private-input/default.xbe \
+            --analysis-json ../../analysis/moh_analysis.json \
+            --text-only --output ../../analysis/disasm --force -v
+
+      - name: Identify library and game functions
+        working-directory: project/source/xboxrecomp-0.16.0
+        run: |
+          mkdir -p ../../analysis/func_id
+          python -m tools.func_id ../../../private-input/default.xbe \
+            --functions ../../analysis/disasm/functions.json \
+            --strings ../../analysis/disasm/strings.json \
+            --xrefs ../../analysis/disasm/xrefs.json \
+            --output ../../analysis/func_id --verbose
+
+      - name: Recover calling conventions and signatures
+        working-directory: project/source/xboxrecomp-0.16.0
+        run: |
+          mkdir -p ../../analysis/abi
+          python -m tools.abi_analysis ../../../private-input/default.xbe \
+            --disasm-dir ../../analysis/disasm \
+            --func-id-dir ../../analysis/func_id \
+            --output-dir ../../analysis/abi -v
+
+      - name: Recompile functions to private workspace
+        working-directory: project/source/xboxrecomp-0.16.0
+        run: |
+          mkdir -p ../../private-output/gen ../../private-output/recomp-report
+          python -m tools.recomp ../../../private-input/default.xbe \
+            --all --split 250 \
+            --game-name "Medal of Honor European Assault" \
+            --gen-dir ../../private-output/gen \
+            --disasm-dir ../../analysis/disasm \
+            --func-id-dir ../../analysis/func_id \
+            --abi-dir ../../analysis/abi \
+            --output-dir ../../private-output/recomp-report \
+            --exclude-manual ../mygame/src/recomp_manual.c -v
+          test -s ../../private-output/gen/recomp_funcs.h
+          test -n "$(find ../../private-output/gen -maxdepth 1 -name 'recomp_*.c' -print -quit)"
+          echo "Gen fresco: $(find ../../private-output/gen -maxdepth 1 -name 'recomp_*.c' | wc -l) arquivos recomp_*.c"
+
+      - name: Upload fresh gen for package job (private)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ea1943-fresh-gen
+          path: project/private-output/gen/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Build complete European Assault 1943 appx
+    needs: gen
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - name: Check out UWP project source
+        uses: actions/checkout@v4
+        with:
+          repository: cleiltonBR/MOH-EuropeanAssault-UWP
+          ref: uwp/port-foundation
+          path: project
+
+      - name: Download fresh gen (private)
+        uses: actions/download-artifact@v4
+        with:
+          name: ea1943-fresh-gen
+          path: gen-fresh
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Build complete UWP game package
+      - name: Build complete UWP game package (no hand edits, first proof)
         shell: pwsh
         working-directory: project
-        run: .\uwp\tools\build-game.ps1 -GenDir "$env:GEN_DIR" -Version "0.2.${{ github.run_number }}.0"
+        run: .\uwp\tools\build-game.ps1 -GenDir "$env:GITHUB_WORKSPACE\gen-fresh" -Version "0.2.${{ github.run_number }}.0" -SkipHandEdits
 
       - name: Upload appx artifact (private)
         uses: actions/upload-artifact@v4
