@@ -192,3 +192,30 @@ pelo log da run. Prova continua sendo logos/título no Xbox.
   os demais já têm stub/uso condicionado.
 - Pendente: redisparar o workflow privado. Nada provado no Xbox;
   gen/XBE só no repo privado.
+
+
+## Run privada #8 — link: screenfx UWP
+
+Compilou tudo; o link falhou com 6 unresolved externals
+`recomp_screenfx_bar/timer/trigger/rain/get/set_menu_cb`
+(game_patches.obj, recomp_manual.obj). As definições vivem no
+`screen_fx.c` desktop (janela layered GDI+ sobre a janela do jogo),
+excluído do build UWP — não no `recomp_settings.c`, que só consome
+get/set. Correção: `src/video/screen_fx_uwp.c` no alvo UWP, com o
+estado real e a mesma semântica do desktop (níveis 0..3 por tipo com
+defaults e env `RECOMP_SCREEN_*`, throttle de 140 ms e fila de
+splatters, chuva sustentada com força e janela de 1,5 s, callback de
+menu registrado, barra/timer com janela de visibilidade de 200 ms) e
+accessors `recomp_screenfx_uwp_*` para o scanout do host desenhar.
+
+**Limite registrado:** o desenho dos splatters/barra/timer pelo host
+ainda não existe — nada é fingido na tela; o estado fica consistente
+(configurações, lógica de chuva e chamadas de HUD se comportam como
+no desktop) até o overlay do host consumir os accessors.
+
+Varredura de outras famílias desktop excluídas no UWP
+(`fb_present.c`, `war_cursor.c`, `gpu_present.c`): símbolos
+referenciados por mygame/runtime já têm equivalente UWP
+(`recomp_osd_show` em `fb_present_uwp.c`) ou não são referenciados
+fora dos próprios arquivos desktop — nenhuma outra família pendente
+conhecida para o próximo link.

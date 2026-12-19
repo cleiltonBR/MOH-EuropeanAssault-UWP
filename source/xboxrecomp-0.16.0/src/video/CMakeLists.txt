@@ -7,6 +7,7 @@ if(XBOXRECOMP_UWP)
         video_player.c
         video_pump.c
         fb_present_uwp.c
+        screen_fx_uwp.c
     )
 else()
     add_library(xbox_video STATIC
