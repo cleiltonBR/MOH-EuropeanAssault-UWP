@@ -585,3 +585,9 @@ Painel (precisão do Cleilton): primeira tela já mostra o essencial
 sem rolar — código/módulo da falha + última etapa + últimas ~8
 chamadas, fixos no topo; rolagem só para o histórico completo.
 Foto única basta.
+Painel (reforço do Cleilton): primeira tela = resumo do erro em
+português simples — o que aconteceu (código traduzido: handle
+inválido, violação de acesso, estouro de pilha, instrução ilegal,
+divisão por zero, fastfail), código + módulo, onde parou (última
+etapa) e próxima ação (fotografar esta tela). Detalhes técnicos
+completos só atrás da rolagem. Uma foto do resumo basta.

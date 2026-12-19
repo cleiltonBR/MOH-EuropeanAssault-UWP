@@ -808,34 +808,82 @@ private:
 
     void ShowLastErrorLog()
     {
-        std::vector<std::wstring> lines;
-        // Falha FIXA no topo do painel (fora da rolagem): na foto da
-        // 0.2.19.0 o codigo da excecao ficou fora do quadro rolado.
-        std::vector<std::wstring> pinned;
+        // Resumo do erro em portugues simples na PRIMEIRA tela (pedido
+        // do Cleilton: uma foto basta, sem procurar nem rolar). Detalhes
+        // tecnicos completos so atras da rolagem.
         auto err = TailLines(g_localFolder + L"\\ultimo-erro.txt", 4);
-        if (err.empty())
-            pinned.push_back(L"Última falha: nenhuma registrada até agora.");
-        else {
-            pinned.push_back(L"Última falha:");
-            pinned.insert(pinned.end(), err.begin(), err.end());
-        }
-        // Primeira tela sem rolar (pedido do Cleilton: foto unica tem
-        // que bastar): falha + ultima etapa + ultimas ~8 chamadas
-        // FIXAS no topo; rolagem so para o historico completo abaixo.
         auto stages = TailLines(g_localFolder + L"\\inicio-jogo.log", 40);
-        if (!stages.empty()) {
-            pinned.push_back(L"Última etapa (onde parou):");
-            pinned.push_back(stages.back());
-            pinned.push_back(L"Últimas chamadas/etapas:");
-            const size_t from = stages.size() > 8 ? stages.size() - 8 : 0;
-            pinned.insert(pinned.end(), stages.begin() + from,
-                          stages.end());
+        std::vector<std::wstring> pinned;
+        if (err.empty()) {
+            pinned.push_back(L"Resumo: nenhuma falha registrada até agora.");
+            pinned.push_back(L"O jogo ainda não fechou por erro neste app.");
+        } else {
+            const std::wstring& raw = err.back();
+            std::wstring meaning = L"falha interna do jogo/runtime";
+            std::wstring code;
+            const size_t cp = raw.find(L"0xC");
+            if (cp != std::wstring::npos && cp + 10 <= raw.size()) {
+                code = raw.substr(cp, 10);
+                if (code == L"0xC0000008")
+                    meaning = L"identificador inválido (handle): o jogo "
+                              L"usou um identificador que o Xbox não "
+                              L"aceita e o sistema fechou o app";
+                else if (code == L"0xC0000005")
+                    meaning = L"violação de acesso: o jogo tentou ler ou "
+                              L"escrever numa memória inválida";
+                else if (code == L"0xC00000FD")
+                    meaning = L"estouro de pilha: chamadas demais sem "
+                              L"retornar (recursão sem fim)";
+                else if (code == L"0xC000001D")
+                    meaning = L"instrução ilegal: código inválido foi "
+                              L"executado";
+                else if (code == L"0xC0000094")
+                    meaning = L"divisão por zero no código do jogo";
+                else if (code == L"0xC0000409")
+                    meaning = L"falha de segurança interna detectada "
+                              L"pelo sistema (fastfail)";
+            }
+            std::wstring module;
+            const size_t bs = raw.rfind(L'\\');
+            const size_t rp = raw.rfind(L')');
+            if (bs != std::wstring::npos && rp != std::wstring::npos &&
+                rp > bs + 1)
+                module = raw.substr(bs + 1, rp - bs - 1);
+            pinned.push_back(L"O QUE ACONTECEU: o jogo fechou por " +
+                             meaning + L".");
+            if (!code.empty())
+                pinned.push_back(L"Código do erro: " + code +
+                                 (module.empty() ? L""
+                                                 : L"  •  onde: " + module));
+            else
+                pinned.push_back(raw);
         }
+        if (!stages.empty()) {
+            pinned.push_back(L"ONDE PAROU: " + stages.back());
+        } else {
+            pinned.push_back(L"ONDE PAROU: nenhuma etapa registrada.");
+        }
+        pinned.push_back(
+            L"PRÓXIMA AÇÃO: fotografe esta tela e envie. Não precisa "
+            L"rolar nem fotografar outras partes.");
         pinned.push_back(L"");
-        lines.push_back(L"Histórico completo (rolar):");
-        lines.push_back(L"Etapas do início do jogo:");
+
+        std::vector<std::wstring> lines;
+        lines.push_back(L"Detalhes técnicos (rolar para ver):");
+        lines.push_back(L"Última falha (texto completo):");
+        if (err.empty())
+            lines.push_back(L"(nenhuma)");
+        lines.insert(lines.end(), err.begin(), err.end());
+        lines.push_back(L"");
+        lines.push_back(L"Últimas chamadas/etapas:");
         if (stages.empty())
             lines.push_back(L"(nenhuma tentativa de início registrada)");
+        else {
+            const size_t from = stages.size() > 8 ? stages.size() - 8 : 0;
+            lines.insert(lines.end(), stages.begin() + from, stages.end());
+        }
+        lines.push_back(L"");
+        lines.push_back(L"Histórico completo de etapas:");
         lines.insert(lines.end(), stages.begin(), stages.end());
         lines.push_back(L"");
         lines.push_back(L"Registro do jogo (últimas linhas):");
