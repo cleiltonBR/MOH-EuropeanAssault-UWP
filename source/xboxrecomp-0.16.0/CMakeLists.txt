@@ -18,7 +18,7 @@ if(XBOXRECOMP_UWP)
     # So APIs da familia APP existem: desktop some dos headers e o
     # compilador acusa qualquer uso, em vez de falhar no Xbox.
     add_compile_definitions(WINAPI_FAMILY=WINAPI_FAMILY_APP XBOXRECOMP_UWP=1)
-    add_compile_options(/APPCONTAINER)
+    add_compile_options(/APPCONTAINER /utf-8)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endif()
 

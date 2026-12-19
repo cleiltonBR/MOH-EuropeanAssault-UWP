@@ -118,7 +118,9 @@ Write-Host "M3: fontes: $($cppSources.Count) C++ + $($cSources.Count) C (gen: $(
 $genShim = Join-Path $work "gen-include"
 New-Item -ItemType Directory -Force -Path (Join-Path $genShim "recomp\gen") | Out-Null
 Copy-Item (Join-Path $GenDir "recomp_funcs.h") (Join-Path $genShim "recomp\gen\recomp_funcs.h") -Force
-$commonOpts = @("/nologo", "/EHsc", "/O2", "/MT", "/bigobj", "/volatile:iso", "/MP",
+# /utf-8: fontes sao UTF-8; sem ele o MSVC le os bytes como
+# Windows-1252 e todo acento vira mojibake no Xbox.
+$commonOpts = @("/nologo", "/EHsc", "/O2", "/MT", "/bigobj", "/volatile:iso", "/MP", "/utf-8",
     "/DWIN32_LEAN_AND_MEAN", "/DNOMINMAX", "/DUNICODE", "/D_UNICODE",
     "/DEA1943_UWP", "/DEA1943_FULL_GAME", "/DWINAPI_FAMILY=WINAPI_FAMILY_APP",
     "/I`"$gameSrc`"", "/I`"$gameSrc\recomp`"", "/I`"$GenDir`"",
@@ -181,6 +183,24 @@ Write-Rsp $linkRsp (@("/nologo", "/APPCONTAINER", "/SUBSYSTEM:WINDOWS",
 Write-Host "M3: linkando executavel completo ($($objs.Count) objetos)..."
 Invoke-Logged "link" "call `"$vcvars`" >nul && link.exe @`"$linkRsp`"" `
     (Join-Path $work "link.log")
+
+# --- gate anti-mojibake: textos PT-BR em UTF-16LE corretos no exe ---
+# Sem /utf-8 o MSVC grava os acentos quebrados; o build falha se o texto
+# correto nao estiver no binario ou se a forma quebrada estiver.
+$exeBytes = [IO.File]::ReadAllBytes($exe)
+$exeText = [Text.Encoding]::Unicode.GetString($exeBytes)
+$esperados = @(("Gr" + [char]0xE1 + "ficos"), ("OP" + [char]0xC7 + [char]0xD5 + "ES"),
+    ([char]0xC1 + "udio"), ("Resolu" + [char]0xE7 + [char]0xE3 + "o"),
+    ("Padr" + [char]0xF5 + "es"))
+foreach ($esperado in $esperados) {
+    if (-not $exeText.Contains($esperado)) {
+        throw "gate mojibake: texto esperado ausente no exe: $esperado"
+    }
+}
+if ($exeText.Contains("Gr" + [char]0xC3 + [char]0xA1 + "ficos")) {
+    throw "gate mojibake: forma quebrada (dupla codificacao) presente no exe"
+}
+Write-Host "M3: gate anti-mojibake OK (textos PT-BR corretos no exe)"
 
 # --- gate de imports (zero dependencia, sem desktop) ---
 $imports = & cmd.exe /c "call `"$vcvars`" >nul && dumpbin.exe /nologo /dependents `"$exe`""

@@ -219,3 +219,27 @@ referenciados por mygame/runtime já têm equivalente UWP
 (`recomp_osd_show` em `fb_present_uwp.c`) ou não são referenciados
 fora dos próprios arquivos desktop — nenhuma outra família pendente
 conhecida para o próximo link.
+
+## Marco: menu rodando no Xbox + correção de mojibake (2026-12-19)
+
+Run privada #9 verde gerou o pacote completo 0.2.9.0 (13,6 MB).
+Cleilton instalou no Xbox Series X e o **menu aprovado está rodando
+na TV** (foto 2026-12-19) — primeiro marco provado no console. O jogo
+em si ainda não foi testado: sem importação/início, logos/título
+seguem sem prova.
+
+Defeito visto na foto: todo texto acentuado em mojibake
+("GrÃ¡ficos", "OPÃ‡Ã•ES", "â€¹/â€º"). Causa: as fontes do host são
+UTF-8 com literais wide `L"..."`, mas a compilação não passava
+`/utf-8` — o MSVC leu os bytes como Windows-1252 e gravou cada byte
+como um caractere. Reproduzido localmente: decodificar os literais
+reais como cp1252 gera exatamente as formas da foto; a fonte em si
+está correta (324 literais wide, nenhum mojibake; conversões já
+eram CP_UTF8; glifos ★ ‹ › — existem na Segoe UI).
+
+Correção: `/utf-8` nos três pontos de compilação
+(`uwp/tools/build-game.ps1` opts comuns, `uwp/tools/build-package.ps1`,
+CMake UWP do runtime) + gate anti-mojibake no build-game: após o
+link, o build falha se "Gráficos/OPÇÕES/Áudio/Resolução/Padrões" em
+UTF-16LE não estiverem no exe ou se a forma quebrada estiver.
+Versão sobe sozinha pelo número da run (próxima: 0.2.10.0).
