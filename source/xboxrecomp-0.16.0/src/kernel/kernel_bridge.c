@@ -4424,6 +4424,9 @@ static NTSTATUS bridge_create_file_impl(
                                           iostatus_va, file_attrs, share,
                                           disposition, options, &name);
     uint32_t status = (uint32_t)st;
+    /* Escopo da funcao: a instrumentacao UWP de primeira abertura, apos
+     * o bloco de log abaixo, tambem usa o caminho do guest. */
+    char gpath[160] = "?";
 
     /* Paired with the [PATH] line the translation just printed: that says what
      * was asked for, this says whether it opened. A failed open is not itself
@@ -4435,7 +4438,6 @@ static NTSTATUS bridge_create_file_impl(
         /* The guest's own path, read from its OBJECT_ATTRIBUTES. The POSIX
          * path backend prints no [PATH] line, so without this a failed open
          * on macOS said that something was missing but not what. */
-        char gpath[160] = "?";
         if (name.Buffer) {
             uint32_t len = name.Length, k;
             if (len >= sizeof gpath) len = sizeof gpath - 1;
