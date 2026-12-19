@@ -40,3 +40,11 @@ void ea1943_fatal_exit(const char *why, int code)
     (void)why;
     (void)code;
 }
+
+/* kernel_bridge.c (UWP): log de etapas do host (inicio-jogo.log).
+ * No pacote real quem define e uwp/host/main.cpp; aqui so prova o
+ * link do gate. */
+void ea1943_stage_log(const char *msg)
+{
+    (void)msg;
+}

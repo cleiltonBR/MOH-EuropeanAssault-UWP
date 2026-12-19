@@ -210,32 +210,50 @@ void InstallCrashCapture(const std::wstring& localFolder)
     });
     std::set_terminate(TerminateHandler);
     StageLog("host: captura de falhas instalada");
-    // Saida do runtime/jogo (printf/fprintf) para arquivo no app data:
-    // UM handle compartilhado pelos fds 1 e 2 (ver comentario no topo).
+    // Saida do runtime/jogo (printf/fprintf) para arquivo no app data.
+    // O esquema anterior (_open_osfhandle sobre handle FILE_APPEND_DATA
+    // + _dup2 para 1/2) reportava "ok" mas jogo-saida.log ficou VAZIO
+    // no Xbox (log de 2026-12-19, 0.2.14.0: "(sem saida do jogo
+    // registrada)" apesar de dezenas de printf antes do entry point):
+    // no container os FILE* padrao nascem sem handle valido atras, e
+    // so trocar o fd nao os religava ao arquivo. Agora quem abre e o
+    // proprio CRT: um unico _wfreopen_s em stdout (append) e _dup2 do
+    // fd 1 para o 2 -- nunca dois freopen no mesmo arquivo, que foi o
+    // defeito da 0.2.11.0. Os handles padrao do processo tambem sao
+    // apontados para o arquivo: GetStdHandle no container pode vir
+    // invalido, e runtime/jogo nao podem fechar/esperar num handle
+    // assim (no Xbox isso levanta STATUS_INVALID_HANDLE).
     const std::wstring out = localFolder + L"\\jogo-saida.log";
-    HANDLE h = OpenLogFile(out, FILE_APPEND_DATA, OPEN_ALWAYS);
-    if (h == INVALID_HANDLE_VALUE)
+    FILE* reopened = nullptr;
+    const errno_t fe = _wfreopen_s(&reopened, out.c_str(), L"a", stdout);
+    if (fe != 0 || !reopened)
     {
-        StageLog("host: FALHOU abrir jogo-saida.log, erro " +
-                 std::to_string(GetLastError()));
+        StageLog("host: FALHOU freopen jogo-saida.log, errno " +
+                 std::to_string(fe));
         return;
     }
-    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h),
-                                   _O_APPEND | _O_BINARY);
-    if (fd < 0)
-    {
-        StageLog("host: FALHOU _open_osfhandle para jogo-saida.log");
-        CloseHandle(h);
-        return;
-    }
-    const int r1 = _dup2(fd, 1);
-    const int r2 = _dup2(fd, 2);
-    if (fd > 2)
-        _close(fd);
+    const int r2 = _dup2(_fileno(stdout), 2);
     setvbuf(stdout, nullptr, _IONBF, 0);
     setvbuf(stderr, nullptr, _IONBF, 0);
+    {
+        const intptr_t osfh = _get_osfhandle(1);
+        if (osfh != -1)
+        {
+            SetStdHandle(STD_OUTPUT_HANDLE,
+                         reinterpret_cast<HANDLE>(osfh));
+            SetStdHandle(STD_ERROR_HANDLE,
+                         reinterpret_cast<HANDLE>(osfh));
+        }
+    }
+    // Prova de escrita: uma linha real pelos dois streams, com flush,
+    // antes de declarar ok. Se nao gravar, o log de etapas diz.
+    std::fprintf(stdout, "[host] stdout -> jogo-saida.log\n");
+    std::fprintf(stderr, "[host] stderr -> jogo-saida.log\n");
+    std::fflush(stdout);
+    std::fflush(stderr);
     StageLog(std::string("host: stdout/stderr -> jogo-saida.log ") +
-             (r1 == 0 && r2 == 0 ? "ok" : "FALHOU dup2"));
+             (r2 == 0 ? "ok (freopen+dup2, prova escrita)"
+                      : "FALHOU dup2"));
 }
 
 std::vector<std::wstring> TailLines(const std::wstring& path, size_t maxLines)

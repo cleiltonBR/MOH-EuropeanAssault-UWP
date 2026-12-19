@@ -364,3 +364,52 @@ não do container. Correção para a partição APP de verdade:
   (`WriteFile`, `FlushFileBuffers`, `CloseHandle`, `GetLastError`,
   `GetModuleHandleExW`, `GetModuleFileNameW`, `WideCharToMultiByte`,
   `ExitThread`), WinRT ou D2D/DWrite/WIC — nenhuma outra desktop.
+
+## Log do Xbox (0.2.14.0, 2026-12-19) e correção do 0xC0000008
+
+Foto do Cleilton da tela Ver Último Erro/Log: importação da pasta XBE
+ok, etapas do início todas ok (XBE aberto 3.686.400 bytes, memória,
+APU/OHCI, kernel, caminhos, kernel bridge, dispatch/watchdog) até
+"chamando entry point do guest (logos a seguir)" — então **exceção
+não tratada 0xC0000008 (STATUS_INVALID_HANDLE) em ntdll.dll**, sem
+saída do jogo registrada.
+
+Diagnóstico no código: as bridges resolviam o handle do guest com
+`bridge_resolve_handle`, que passa valores sem tag **inalterados**
+para o Win32 — handle falso da thread principal (`0xBEEF0001`),
+sintéticos (`0xDEAD0001`, `0xBEEF0010`, CD-ROM) e até VA do guest
+como ponteiro de KEVENT (`XBOX_TO_NATIVE(object)` em
+KeWaitForSingleObject/KeSetEvent/KeResetEvent/KeResume/SuspendThread).
+No desktop, Wait/SetEvent/Close com handle inválido retorna erro e o
+guest segue; no Xbox em Dev Mode, o ntdll **levanta**
+STATUS_INVALID_HANDLE e o processo morre — nas primeiras chamadas do
+guest, antes de qualquer logo.
+
+Correção (kernel_bridge.c): novo `bridge_resolve_handle_checked` —
+só resolve handle que a camada emitiu (slot vivo da tabela de tokens)
+ou pseudo-handle; todo o resto vira NULL e a bridge responde ao guest
+com STATUS_INVALID_HANDLE **como status**, sem tocar o Win32.
+Aplicado a waits (Nt/Ke, single/multiple), NtSet/Clear/PulseEvent,
+KeSet/ResetEvent, release de mutant/semáforo, suspend/resume/alert
+thread, NtDuplicateObject, NtCancelTimer, arquivos
+(read/write/query/set/volume/flush/directory), evento de conclusão
+de I/O, RootDirectory e IoBuild*. Bridges que reconhecem sintético
+por valor (NtDeviceIoControlFile/CD-ROM) leem o token cru e não
+mudam. NtClose já era seguro (só fecha token da tabela).
+
+Instrumentação: as primeiras 64 chamadas kernel do guest vão para o
+`inicio-jogo.log` (ordinal, slot, retorno do guest, args e resultado,
+flush por linha via host) — se ainda cair dentro de uma bridge, a
+última linha sem "-> retornou" nomeia a chamada exata. Stub
+`ea1943_stage_log` no gate M2.
+
+Saída do jogo: `jogo-saida.log` ficou vazio apesar dos printf do
+boot — o `_open_osfhandle`+`_dup2` reportava ok sem religar os
+FILE* padrão do container. Host agora usa um único `_wfreopen_s` em
+stdout + `_dup2(1,2)`, aponta STD_OUTPUT/STD_ERROR para o arquivo
+(GetStdHandle inválido no container não pode ser fechado/esperado
+pelo runtime) e escreve linha de prova pelos dois streams antes de
+declarar ok no log de etapas.
+
+Não declarado resolvido: prova é logos/título no Xbox dele; se cair,
+a foto do log agora nomeia a chamada kernel exata.

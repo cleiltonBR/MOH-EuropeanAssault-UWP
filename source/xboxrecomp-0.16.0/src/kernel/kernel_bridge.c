@@ -986,6 +986,20 @@ static int  bridge_handle_is_async(uint32_t token);
  * referenced by tagged 32-bit tokens. */
 static void   bridge_write_handle(uint32_t handle_va, HANDLE h);
 static HANDLE bridge_take_handle(uint32_t token);
+/* Resolve only handles this layer actually issued (token table) or
+ * pseudo-handles; NULL for anything else. See the definition: on the
+ * Xbox (Dev Mode) an invalid handle passed to Win32 does not come back
+ * as an error -- ntdll raises STATUS_INVALID_HANDLE (0xC0000008) and
+ * the process dies. That is exactly what the first guest calls did on
+ * Cleilton's console (0.2.14.0 log, 2026-12-19): entry point reached,
+ * then the exception, because synthetic/fake handles (0xBEEF0001 thread
+ * handle, 0xDEAD0001, guest VAs used as KEVENT pointers) were passed
+ * through bridge_resolve_handle unchanged into Wait/SetEvent/Close.
+ * Desktop Windows returns an error for those, which the guest already
+ * handles; the console raises. So bridges that hand a handle to Win32
+ * must resolve through the checked form and answer the guest with
+ * STATUS_INVALID_HANDLE as a *status*, never as an exception. */
+static HANDLE bridge_resolve_handle_checked(uint32_t token);
 
 static void bridge_NtClose(void)
 {
@@ -2060,9 +2074,12 @@ static void bridge_KeSetEvent(void)
     }
     h = ke_shadow_lookup(guest_va);
     if (!h)
-        h = bridge_resolve_handle(guest_va);
-    if (!h)
-        h = XBOX_TO_NATIVE(guest_va);
+        h = bridge_resolve_handle_checked(guest_va);
+    /* No XBOX_TO_NATIVE fallback: a guest VA is not a host HANDLE, and
+     * SetEvent on it raises STATUS_INVALID_HANDLE on the Xbox instead
+     * of returning FALSE as on desktop. Unknown object: previous
+     * state 0, nothing signalled -- the guest sees the same outcome
+     * desktop gave it. */
     if (h)
         g_eax = (uint32_t)SetEvent(h);
     else
@@ -2086,7 +2103,7 @@ void xbox_KeSetEventGuest(uint32_t guest_va)
     }
     h = ke_shadow_lookup(guest_va);
     if (!h)
-        h = bridge_resolve_handle(guest_va);
+        h = bridge_resolve_handle_checked(guest_va);
     if (h)
         SetEvent(h);
 }
@@ -2118,9 +2135,16 @@ static void bridge_KeWaitForSingleObject(void)
 
     h = ke_shadow_lookup(object);
     if (!h)
-        h = bridge_resolve_handle(object);
-    if (!h)
-        h = XBOX_TO_NATIVE(object);
+        h = bridge_resolve_handle_checked(object);
+    if (!h) {
+        /* Not a guest event, not a shadow, not an issued handle: the
+         * old code waited on XBOX_TO_NATIVE(object) -- a guest VA as a
+         * HANDLE -- which desktop answers WAIT_FAILED and the Xbox
+         * answers by raising STATUS_INVALID_HANDLE and killing the
+         * process. Answer the guest with the status instead. */
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE */
+        return;
+    }
 
     g_eax = (uint32_t)xbox_KeWaitForSingleObject(
         h, wait_reason, wait_mode,
@@ -2136,12 +2160,16 @@ static void bridge_KeWaitForSingleObject(void)
  */
 static void bridge_NtWaitForSingleObject(void)
 {
-    HANDLE   handle      = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle      = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t alertable   = STACK_ARG(1);
     uint32_t timeout_ptr = STACK_ARG(2);
 
     if (bridge_run_io_apcs(alertable, 1))
         return;
+    if (!handle) {
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     g_eax = (uint32_t)xbox_NtWaitForSingleObject(
         handle, (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
 }
@@ -2151,8 +2179,8 @@ static void bridge_NtWaitForSingleObject(void)
  * before each async map read; a no-op here left the event stuck signalled. */
 static void bridge_NtClearEvent(void)
 {
-    HANDLE handle = bridge_resolve_handle(STACK_ARG(0));
-    g_eax = (uint32_t)xbox_NtClearEvent(handle);
+    HANDLE handle = bridge_resolve_handle_checked(STACK_ARG(0));
+    g_eax = handle ? (uint32_t)xbox_NtClearEvent(handle) : 0xC0000008u;
 }
 
 /* ── NtSetEvent (ordinal 225) ────────────────────────────── */
@@ -2163,11 +2191,16 @@ static void bridge_NtClearEvent(void)
 static void bridge_NtSetEvent(void)
 {
     uint32_t token  = STACK_ARG(0);
-    HANDLE   handle = bridge_resolve_handle(token);
+    HANDLE   handle = bridge_resolve_handle_checked(token);
     uint32_t prev   = STACK_ARG(1);
     if (token == 0x48000001u && s_startup_logs++ < 16)
         fprintf(stderr, "  [KERNEL] signal startup event via NtSetEvent caller=0x%08X\n",
                 g_xbox_kernel_caller);
+    if (!handle) {
+        if (prev) BRIDGE_MEM32(prev) = 0;
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     g_eax = (uint32_t)xbox_NtSetEvent(handle, XBOX_TO_NATIVE(prev));
 }
 
@@ -2179,12 +2212,12 @@ static void bridge_NtSetEvent(void)
 static void bridge_NtPulseEvent(void)
 {
     uint32_t token = STACK_ARG(0);
-    HANDLE handle = bridge_resolve_handle(token);
+    HANDLE handle = bridge_resolve_handle_checked(token);
     if (token == 0x48000001u && s_startup_logs++ < 16)
         fprintf(stderr, "  [KERNEL] signal startup event via NtPulseEvent caller=0x%08X\n",
                 g_xbox_kernel_caller);
     if (handle) PulseEvent(handle);
-    g_eax = 0;
+    g_eax = handle ? 0 : 0xC0000008u;
 }
 
 /* ── NtWaitForSingleObjectEx (ordinal 234) ───────────────── */
@@ -2200,7 +2233,7 @@ static HANDLE bridge_resolve_handle(uint32_t token);
 static void bridge_NtWaitForSingleObjectEx(void)
 {
     uint32_t token       = STACK_ARG(0);
-    HANDLE   handle      = bridge_resolve_handle(token);
+    HANDLE   handle      = bridge_resolve_handle_checked(token);
     uint32_t wait_mode   = STACK_ARG(1);
     uint32_t alertable   = STACK_ARG(2);
     uint32_t timeout_ptr = STACK_ARG(3);
@@ -2218,6 +2251,10 @@ static void bridge_NtWaitForSingleObjectEx(void)
 
     if (bridge_run_io_apcs(alertable, wait_mode))
         return;
+    if (!handle) {
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     g_eax = (uint32_t)xbox_NtWaitForSingleObjectEx(
         handle, (KPROCESSOR_MODE)wait_mode, (BOOLEAN)alertable,
         XBOX_TO_NATIVE(timeout_ptr));
@@ -2274,8 +2311,16 @@ static void bridge_NtWaitForMultipleObjectsEx(void)
         g_eax = 0xC000000Du;             /* STATUS_INVALID_PARAMETER */
         return;
     }
-    for (i = 0; i < count; i++)
-        handles[i] = bridge_resolve_handle(BRIDGE_MEM32(handles_va + i * 4));
+    for (i = 0; i < count; i++) {
+        handles[i] = bridge_resolve_handle_checked(
+            BRIDGE_MEM32(handles_va + i * 4));
+        if (!handles[i]) {
+            /* One bad member fails the whole wait on the real kernel;
+             * handing it to Win32 raises on the Xbox instead. */
+            g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE */
+            return;
+        }
+    }
 
     {
         static int logged;
@@ -4166,6 +4211,36 @@ static HANDLE bridge_resolve_handle(uint32_t token)
     return (HANDLE)(uintptr_t)token;
 }
 
+/* The checked form: only a handle this layer issued (a live token-table
+ * slot) or a pseudo-handle resolves; synthetic values (0xBEEF0001 fake
+ * thread handle, 0xDEAD0001, 0xBEEF0010, the CD-ROM device), guest VAs
+ * and stale tokens resolve to NULL. Every bridge that passes the result
+ * to a Win32 call must use this form: desktop Windows answers an
+ * invalid handle with an error the guest already handles, but on the
+ * Xbox in Dev Mode ntdll raises STATUS_INVALID_HANDLE (0xC0000008) and
+ * the process dies -- Cleilton's 0.2.14.0 log (2026-12-19) reached the
+ * guest entry point and died with exactly that exception. Callers
+ * answer NULL with STATUS_INVALID_HANDLE as a status. Bridges that
+ * recognise a synthetic handle by value (NtDeviceIoControlFile and the
+ * CD-ROM device) keep reading the raw token, so nothing they rely on
+ * changes. */
+static HANDLE bridge_resolve_handle_checked(uint32_t token)
+{
+    if ((token & 0xFF000000u) == BRIDGE_HANDLE_TAG) {
+        uint32_t i = token & BRIDGE_HANDLE_MASK;
+        HANDLE h;
+        if (i == 0 || i >= BRIDGE_HANDLE_MAX)
+            return NULL;
+        handle_lock();
+        h = s_handle_table[i];
+        handle_unlock();
+        return (h && h != INVALID_HANDLE_VALUE) ? h : NULL;
+    }
+    if (token >= 0xFFFFFFF0u)
+        return (HANDLE)(intptr_t)(int32_t)token;   /* pseudo-handle */
+    return NULL;
+}
+
 static HANDLE bridge_take_handle(uint32_t token)
 {
     if ((token & 0xFF000000u) == BRIDGE_HANDLE_TAG) {
@@ -4192,7 +4267,8 @@ static void bridge_build_oa(uint32_t obj_attrs_va,
     name->MaximumLength = (USHORT)(name->Length + 1);
     uint32_t root = obj_attrs_va ? BRIDGE_MEM32(obj_attrs_va) : 0;
     /* -3 is the XDK DOS-device namespace, not a file handle. */
-    oa->RootDirectory = root && root != 0xFFFFFFFDu ? bridge_resolve_handle(root) : NULL;
+    oa->RootDirectory = root && root != 0xFFFFFFFDu
+        ? bridge_resolve_handle_checked(root) : NULL;
     oa->ObjectName    = name;
     oa->Attributes    = 0;
 }
@@ -4592,7 +4668,7 @@ static void bridge_complete_file_io(uint32_t event_token, uint32_t apc_routine,
                                     uint32_t apc_context, uint32_t iostatus)
 {
     if (event_token) {
-        HANDLE ev = bridge_resolve_handle(event_token);
+        HANDLE ev = bridge_resolve_handle_checked(event_token);
         if (ev) SetEvent(ev);
     }
     if (apc_routine) {
@@ -4834,7 +4910,7 @@ static int bridge_async_io_enabled(void)
 /* ── NtReadFile (ordinal 219, 8 args = 32 bytes) ──────── */
 static void bridge_NtReadFile(void)
 {
-    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle    = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t iostatus  = STACK_ARG(4);
     uint32_t buffer_va = STACK_ARG(5);
     uint32_t length    = STACK_ARG(6);
@@ -4853,6 +4929,11 @@ static void bridge_NtReadFile(void)
         off.LowPart  = BRIDGE_MEM32(offset_va);
         off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
         poff = &off;
+    }
+    if (!handle) {
+        bridge_write_iostatus(iostatus, (NTSTATUS)0xC0000008, 0);
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
     }
     g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
                 XBOX_TO_NATIVE(buffer_va), length, poff);
@@ -4909,7 +4990,7 @@ static void bridge_NtReadFile(void)
 /* ── NtWriteFile (ordinal 236, 8 args = 32 bytes) ─────── */
 static void bridge_NtWriteFile(void)
 {
-    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle    = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t iostatus  = STACK_ARG(4);
     uint32_t buffer_va = STACK_ARG(5);
     uint32_t length    = STACK_ARG(6);
@@ -4929,6 +5010,11 @@ static void bridge_NtWriteFile(void)
         off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
         poff = &off;
     }
+    if (!handle) {
+        bridge_write_iostatus(iostatus, (NTSTATUS)0xC0000008, 0);
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     g_eax = (uint32_t)xbox_NtWriteFile(handle, NULL, NULL, NULL, &ios,
                 XBOX_TO_NATIVE(buffer_va), length, poff);
     bridge_write_iostatus(iostatus, ios.Status, (uint32_t)ios.Information);
@@ -4939,7 +5025,7 @@ static void bridge_NtWriteFile(void)
 /* ── NtQueryInformationFile (ordinal 211, 5 args = 20 bytes) */
 static void bridge_NtQueryInformationFile(void)
 {
-    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle    = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t ios_va    = STACK_ARG(1);
     uint32_t info_va   = STACK_ARG(2);
     uint32_t length    = STACK_ARG(3);
@@ -4952,6 +5038,11 @@ static void bridge_NtQueryInformationFile(void)
         g_eax = 0xC0000005u;                 /* STATUS_ACCESS_VIOLATION */
         return;
     }
+    if (!handle) {
+        bridge_write_iostatus(ios_va, (NTSTATUS)0xC0000008, 0);
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     g_eax = (uint32_t)xbox_NtQueryInformationFile(handle, &ios,
                 XBOX_TO_NATIVE(info_va), length,
                 (XBOX_FILE_INFORMATION_CLASS)infoclass);
@@ -4961,7 +5052,7 @@ static void bridge_NtQueryInformationFile(void)
 /* ── NtSetInformationFile (ordinal 226, 5 args = 20 bytes) ─ */
 static void bridge_NtSetInformationFile(void)
 {
-    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle    = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t ios_va    = STACK_ARG(1);
     uint32_t info_va   = STACK_ARG(2);
     uint32_t length    = STACK_ARG(3);
@@ -5009,7 +5100,7 @@ static void bridge_NtSetInformationFile(void)
         name.MaximumLength = (USHORT)(len + 1);
         /* -3 is the XDK DOS-device namespace, as in bridge_build_oa. */
         oa.RootDirectory = root && root != 0xFFFFFFFDu
-                         ? bridge_resolve_handle(root) : NULL;
+                         ? bridge_resolve_handle_checked(root) : NULL;
         oa.ObjectName = &name;
         oa.Attributes = 0;
         g_eax = (uint32_t)xbox_RenameFileByHandle(handle, &oa,
@@ -5021,6 +5112,11 @@ static void bridge_NtSetInformationFile(void)
         return;
     }
 
+    if (!handle) {
+        bridge_write_iostatus(ios_va, (NTSTATUS)0xC0000008, 0);
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     g_eax = (uint32_t)xbox_NtSetInformationFile(handle, &ios,
                 XBOX_TO_NATIVE(info_va), length,
                 (XBOX_FILE_INFORMATION_CLASS)infoclass);
@@ -5030,7 +5126,7 @@ static void bridge_NtSetInformationFile(void)
 /* ── NtQueryVolumeInformationFile (ordinal 218, 5 args = 20 bytes) */
 static void bridge_NtQueryVolumeInformationFile(void)
 {
-    HANDLE   handle    = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle    = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t ios_va    = STACK_ARG(1);
     uint32_t info_va   = STACK_ARG(2);
     uint32_t length    = STACK_ARG(3);
@@ -5041,6 +5137,11 @@ static void bridge_NtQueryVolumeInformationFile(void)
     if (!bridge_buf_ok(info_va, length, "NtQueryVolumeInformationFile")) {
         bridge_write_iostatus(ios_va, (NTSTATUS)0xC0000005, 0);
         g_eax = 0xC0000005u;                 /* STATUS_ACCESS_VIOLATION */
+        return;
+    }
+    if (!handle) {
+        bridge_write_iostatus(ios_va, (NTSTATUS)0xC0000008, 0);
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
         return;
     }
     g_eax = (uint32_t)xbox_NtQueryVolumeInformationFile(handle, &ios,
@@ -5070,11 +5171,16 @@ static void bridge_NtQueryFullAttributesFile(void)
 /* ── NtFlushBuffersFile (ordinal 198, 2 args = 8 bytes) ─── */
 static void bridge_NtFlushBuffersFile(void)
 {
-    HANDLE   handle = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t ios_va = STACK_ARG(1);
     XBOX_IO_STATUS_BLOCK ios;
 
     memset(&ios, 0, sizeof(ios));
+    if (!handle) {
+        bridge_write_iostatus(ios_va, (NTSTATUS)0xC0000008, 0);
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     g_eax = (uint32_t)xbox_NtFlushBuffersFile(handle, &ios);
     bridge_write_iostatus(ios_va, ios.Status, (uint32_t)ios.Information);
 }
@@ -5093,7 +5199,7 @@ static void bridge_NtDeleteFile(void)
 /* ── NtQueryDirectoryFile (ordinal 207, 10 args = 40 bytes) ─ */
 static void bridge_NtQueryDirectoryFile(void)
 {
-    HANDLE   handle      = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE   handle      = bridge_resolve_handle_checked(STACK_ARG(0));
     uint32_t ios_va      = STACK_ARG(4);
     uint32_t info_va     = STACK_ARG(5);
     uint32_t length      = STACK_ARG(6);
@@ -5112,6 +5218,11 @@ static void bridge_NtQueryDirectoryFile(void)
         fn.MaximumLength = BRIDGE_MEM16(filename_va + 2);
         fn.Buffer        = fn_buf ? (PCHAR)XBOX_TO_NATIVE(fn_buf) : NULL;
         if (fn.Buffer) pfn = &fn;
+    }
+    if (!handle) {
+        bridge_write_iostatus(ios_va, (NTSTATUS)0xC0000008, 0);
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
     }
     g_eax = (uint32_t)xbox_NtQueryDirectoryFile(handle, NULL, NULL, NULL, &ios,
                 XBOX_TO_NATIVE(info_va), length, (XBOX_FILE_INFORMATION_CLASS)info_class,
@@ -5329,7 +5440,7 @@ static void bridge_NtDeviceIoControlFile(void)
          * LARGE_INTEGERs, then HiddenSectors, PartitionNumber, and three
          * bytes of type/flags -- 32 bytes. The length is the image's own
          * size, which kernel_path.c set from the partition table. */
-        HANDLE h = bridge_resolve_handle(STACK_ARG(0));
+        HANDLE h = bridge_resolve_handle_checked(STACK_ARG(0));
         LARGE_INTEGER size;
 
         if (!out_va || out_len < 32) {
@@ -5725,9 +5836,12 @@ static void bridge_NtReleaseMutant(void)
 {
     uint32_t count_va = STACK_ARG(1);
 
-    g_eax = (uint32_t)xbox_NtReleaseMutant(
-        bridge_resolve_handle(STACK_ARG(0)),
-        count_va ? (PLONG)XBOX_TO_NATIVE(count_va) : NULL);
+    {
+        HANDLE h = bridge_resolve_handle_checked(STACK_ARG(0));
+        g_eax = h ? (uint32_t)xbox_NtReleaseMutant(
+                        h, count_va ? (PLONG)XBOX_TO_NATIVE(count_va) : NULL)
+                  : 0xC0000008u;
+    }
 }
 
 /* -- NtSuspendThread (ordinal 231, 2 args) --------------------------------
@@ -5744,17 +5858,23 @@ static void bridge_NtSuspendThread(void)
 {
     uint32_t count_va = STACK_ARG(1);
 
-    g_eax = (uint32_t)xbox_NtSuspendThread(
-        bridge_resolve_handle(STACK_ARG(0)),
-        count_va ? (PULONG)XBOX_TO_NATIVE(count_va) : NULL);
+    {
+        HANDLE h = bridge_resolve_handle_checked(STACK_ARG(0));
+        g_eax = h ? (uint32_t)xbox_NtSuspendThread(
+                        h, count_va ? (PULONG)XBOX_TO_NATIVE(count_va) : NULL)
+                  : 0xC0000008u;
+    }
 }
 
 /* ── NtResumeThread (ordinal 224, 2 args) */
 static void bridge_NtResumeThread(void)
 {
-    g_eax = (uint32_t)xbox_NtResumeThread(
-        bridge_resolve_handle(STACK_ARG(0)),
-        (PULONG)XBOX_TO_NATIVE(STACK_ARG(1)));
+    {
+        HANDLE h = bridge_resolve_handle_checked(STACK_ARG(0));
+        g_eax = h ? (uint32_t)xbox_NtResumeThread(
+                        h, (PULONG)XBOX_TO_NATIVE(STACK_ARG(1)))
+                  : 0xC0000008u;
+    }
 }
 
 /* ── ObfDereferenceObject (ordinal 250, fastcall: object in ecx)
@@ -5931,9 +6051,13 @@ static void bridge_NtReleaseSemaphore(void)
 {
     uint32_t count_va = STACK_ARG(2);
 
-    g_eax = (uint32_t)xbox_NtReleaseSemaphore(
-        bridge_resolve_handle(STACK_ARG(0)), (LONG)STACK_ARG(1),
-        count_va ? (PLONG)XBOX_TO_NATIVE(count_va) : NULL);
+    {
+        HANDLE h = bridge_resolve_handle_checked(STACK_ARG(0));
+        g_eax = h ? (uint32_t)xbox_NtReleaseSemaphore(
+                        h, (LONG)STACK_ARG(1),
+                        count_va ? (PLONG)XBOX_TO_NATIVE(count_va) : NULL)
+                  : 0xC0000008u;
+    }
 }
 
 /* ── KeAlertThread (ordinal 93, 2 args)
@@ -5941,8 +6065,12 @@ static void bridge_NtReleaseSemaphore(void)
  * Nt* thread calls do, degrading to a pass-through for synthetic handles. */
 static void bridge_KeAlertThread(void)
 {
-    g_eax = (uint32_t)xbox_KeAlertThread(
-        bridge_resolve_handle(STACK_ARG(0)), (KPROCESSOR_MODE)STACK_ARG(1));
+    {
+        HANDLE h = bridge_resolve_handle_checked(STACK_ARG(0));
+        g_eax = h ? (uint32_t)xbox_KeAlertThread(
+                        h, (KPROCESSOR_MODE)STACK_ARG(1))
+                  : 0xC0000008u;
+    }
 }
 
 /* ── KeWaitForMultipleObjects (ordinal 158, 8 args)
@@ -5979,9 +6107,15 @@ static void bridge_KeWaitForMultipleObjects(void)
         } else {
             handles[i] = ke_shadow_lookup(object);
             if (!handles[i])
-                handles[i] = bridge_resolve_handle(object);
+                handles[i] = bridge_resolve_handle_checked(object);
         }
     }
+
+    for (i = 0; i < count; i++)
+        if (!handles[i]) {
+            g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+            return;
+        }
 
     g_eax = (uint32_t)xbox_KeWaitForMultipleObjects(
         count, (PVOID *)handles, wait_type,
@@ -6243,7 +6377,7 @@ static void bridge_IoBuildDeviceIoControlRequest(void)
         STACK_ARG(0), XBOX_TO_NATIVE(STACK_ARG(1)),
         XBOX_TO_NATIVE(STACK_ARG(2)), STACK_ARG(3),
         XBOX_TO_NATIVE(STACK_ARG(4)), STACK_ARG(5),
-        (BOOLEAN)STACK_ARG(6), bridge_resolve_handle(STACK_ARG(7)),
+        (BOOLEAN)STACK_ARG(6), bridge_resolve_handle_checked(STACK_ARG(7)),
         (PXBOX_IO_STATUS_BLOCK)XBOX_TO_NATIVE(STACK_ARG(8)));
 }
 
@@ -6252,7 +6386,8 @@ static void bridge_IoBuildSynchronousFsdRequest(void)
     g_eax = (uint32_t)(uintptr_t)xbox_IoBuildSynchronousFsdRequest(
         STACK_ARG(0), XBOX_TO_NATIVE(STACK_ARG(1)),
         XBOX_TO_NATIVE(STACK_ARG(2)), STACK_ARG(3),
-        XBOX_TO_NATIVE(STACK_ARG(4)), bridge_resolve_handle(STACK_ARG(5)),
+        XBOX_TO_NATIVE(STACK_ARG(4)),
+        bridge_resolve_handle_checked(STACK_ARG(5)),
         (PXBOX_IO_STATUS_BLOCK)XBOX_TO_NATIVE(STACK_ARG(6)));
 }
 
@@ -6613,7 +6748,7 @@ static void bridge_RtlUnicodeStringToAnsiString(void)
 static void bridge_NtDuplicateObject(void)
 {
     uint32_t target_va = STACK_ARG(1);
-    HANDLE src = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE src = bridge_resolve_handle_checked(STACK_ARG(0));
     HANDLE dup = NULL;
     DWORD opts = 0;
 
@@ -6624,6 +6759,10 @@ static void bridge_NtDuplicateObject(void)
     if (STACK_ARG(2) & 0x1) opts |= DUPLICATE_CLOSE_SOURCE;
     if (STACK_ARG(2) & 0x2) opts |= DUPLICATE_SAME_ACCESS;
 
+    if (!src) {
+        g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
+        return;
+    }
     if (!DuplicateHandle(GetCurrentProcess(), src, GetCurrentProcess(),
                          &dup, 0, FALSE, opts)) {
         static int logged = 0;
@@ -8627,7 +8766,7 @@ static void bridge_KeResetEvent(void)
     }
     h = ke_shadow_lookup(guest_va);
     if (!h)
-        h = XBOX_TO_NATIVE(guest_va);
+        h = bridge_resolve_handle_checked(guest_va);
     if (h)
         ResetEvent(h);
 
@@ -8637,9 +8776,7 @@ static void bridge_KeResetEvent(void)
 /* --- KeResumeThread (ordinal 140, 1 arg = 4 bytes) --- */
 static void bridge_KeResumeThread(void)
 {
-    HANDLE hThread = bridge_resolve_handle(STACK_ARG(0));
-    if (!hThread)
-        hThread = XBOX_TO_NATIVE(STACK_ARG(0));
+    HANDLE hThread = bridge_resolve_handle_checked(STACK_ARG(0));
 
     if (hThread)
         g_eax = (uint32_t)ResumeThread(hThread);
@@ -8650,9 +8787,7 @@ static void bridge_KeResumeThread(void)
 /* --- KeSuspendThread (ordinal 152, 1 arg = 4 bytes) --- */
 static void bridge_KeSuspendThread(void)
 {
-    HANDLE hThread = bridge_resolve_handle(STACK_ARG(0));
-    if (!hThread)
-        hThread = XBOX_TO_NATIVE(STACK_ARG(0));
+    HANDLE hThread = bridge_resolve_handle_checked(STACK_ARG(0));
 
     if (hThread)
         g_eax = (uint32_t)SuspendThread(hThread);
@@ -9000,12 +9135,12 @@ static void bridge_MmDbgWriteCheck(void)
  * inline with the Win32 API.) */
 static void bridge_NtCancelTimer(void)
 {
-    HANDLE h = bridge_resolve_handle(STACK_ARG(0));
+    HANDLE h = bridge_resolve_handle_checked(STACK_ARG(0));
     (void)STACK_ARG(1);
 
     if (h)
         CancelWaitableTimer(h);
-    g_eax = 0;  /* STATUS_SUCCESS */
+    g_eax = h ? 0 : 0xC0000008u;
 }
 
 /* --- NtCreateIoCompletion (ordinal 191, 4 args = 16 bytes) --- */
@@ -11025,6 +11160,30 @@ static void kernel_thunk_dispatch_body(void)
         }
     }
 
+#ifdef XBOXRECOMP_UWP
+    /* Primeiras chamadas kernel do guest no log de etapas (flush a cada
+     * linha via host): se o processo morrer dentro de uma bridge, a
+     * ultima linha "kernel #N ordinal X ..." sem o "-> retornou"
+     * correspondente nomeia a chamada exata. Foi o que faltou no log
+     * do Xbox de 2026-12-19 (0.2.14.0): etapas ok ate o entry point,
+     * excecao 0xC0000008, e nenhuma linha dizendo em qual chamada.
+     * Limitado as primeiras 64: boot inteiro, sem custo no gameplay. */
+    if (g_kernel_call_count <= 64) {
+        extern void ea1943_stage_log(const char *msg);
+        char line[192];
+        uint32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+        if (bridge_va_mapped(g_esp, 16)) {
+            a0 = STACK_ARG(0); a1 = STACK_ARG(1);
+            a2 = STACK_ARG(2); a3 = STACK_ARG(3);
+        }
+        snprintf(line, sizeof line,
+                 "kernel #%lld ordinal %u slot %d ret=0x%08X "
+                 "args=%08X %08X %08X %08X",
+                 g_kernel_call_count, ordinal, slot,
+                 g_xbox_kernel_caller, a0, a1, a2, a3);
+        ea1943_stage_log(line);
+    }
+#endif
     if (bridge) {
         bridge();
     } else {
@@ -11055,6 +11214,16 @@ static void kernel_thunk_dispatch_body(void)
         g_eax = 0;
     }
 
+#ifdef XBOXRECOMP_UWP
+    if (g_kernel_call_count <= 64) {
+        extern void ea1943_stage_log(const char *msg);
+        char line[128];
+        snprintf(line, sizeof line,
+                 "kernel #%lld ordinal %u -> retornou 0x%08X",
+                 g_kernel_call_count, ordinal, g_eax);
+        ea1943_stage_log(line);
+    }
+#endif
     /* Clean stdcall args from the simulated stack.
      * On real x86, stdcall callee does "ret N" to pop the return address
      * and N bytes of arguments. We already popped the dummy return address
