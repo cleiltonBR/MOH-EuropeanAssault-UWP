@@ -346,3 +346,21 @@ símbolos Win32 novos do arquivo (WriteFile, FlushFileBuffers,
 CloseHandle, GetLastError, GetModuleHandleExW, GetModuleFileNameW,
 WideCharToMultiByte, SetUnhandledExceptionFilter, ExitThread) —
 todos declarados por ele.
+
+Run privada #13: mesmo erro, linhas +9 — `<windows.h>` entrou, mas
+`CreateFileW` e `AddVectoredExceptionHandler` continuaram sem
+declaração sob `WINAPI_FAMILY_APP`: são APIs da partição **desktop**,
+não do container. Correção para a partição APP de verdade:
+- Logs via **`CreateFile2`** (equivalente APP, mesma semântica de
+  acesso/compartilhamento/disposição) com `WriteFile` +
+  `FlushFileBuffers` + `CloseHandle` — flush por etapa mantido.
+- **VEH removido** (não há rota APP): captura fica no filtro SEH de
+  não tratadas (`SetUnhandledExceptionFilter`, APP) +
+  `std::set_terminate`/`atexit`; stack overflow/fastfail caem nesse
+  filtro quando o sistema o invoca e, se nem isso rodar, a última
+  linha do `inicio-jogo.log` nomeia onde morreu.
+- Varredura de `main.cpp`/`menu.cpp`/`game_import.cpp` símbolo a
+  símbolo contra a partição APP: restantes são APP
+  (`WriteFile`, `FlushFileBuffers`, `CloseHandle`, `GetLastError`,
+  `GetModuleHandleExW`, `GetModuleFileNameW`, `WideCharToMultiByte`,
+  `ExitThread`), WinRT ou D2D/DWrite/WIC — nenhuma outra desktop.

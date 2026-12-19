@@ -17,12 +17,14 @@
 // ativação, tamanho da janela, frames apresentados, controle e botões.
 
 // windows.h primeiro (familia APP via /DWINAPI_FAMILY=WINAPI_FAMILY_APP
-// nos scripts de build): declara CreateFileW, WriteFile,
-// FlushFileBuffers, AddVectoredExceptionHandler,
-// SetUnhandledExceptionFilter, GetModuleHandleExW e demais Win32 do
-// container usados na captura de falhas. Sem ele, os headers winrt
-// so trazem subconjuntos e a run privada #12 falhou com
-// "CreateFileW/AddVectoredExceptionHandler: identifier not found".
+// nos scripts de build). ATENCAO a particao: nem toda Win32 existe no
+// container. CreateFileW e AddVectoredExceptionHandler sao DESKTOP
+// (runs privadas #12/#13: identifier not found mesmo com windows.h);
+// no APP usa-se CreateFile2 e nao ha VEH -- a captura fica no filtro
+// SEH de nao tratadas + terminate/atexit + log de etapas com flush.
+// WriteFile, FlushFileBuffers, CloseHandle, GetLastError,
+// SetUnhandledExceptionFilter, GetModuleHandleExW,
+// GetModuleFileNameW, WideCharToMultiByte e ExitThread sao APP.
 #include <windows.h>
 
 #include <winrt/base.h>
@@ -82,7 +84,7 @@ namespace {
 //  1. stdout e stderr redirecionados com DOIS _wfreopen_s para o MESMO
 //     arquivo: o segundo abre com compartilhamento incompativel, falha
 //     e fecha o stream -- stderr (onde o boot escreve) morria calado.
-//     Agora um unico HANDLE via CreateFileW, _open_osfhandle e _dup2
+//     Agora um unico HANDLE via CreateFile2, _open_osfhandle e _dup2
 //     para os fds 1 e 2: os dois streams escrevem no mesmo arquivo.
 //  2. Nenhum marcador era gravado ANTES de criar a thread do jogo: se o
 //     processo morria sem excecao tratavel (ExitProcess do runtime,
@@ -91,7 +93,7 @@ namespace {
 //     WriteFile+FlushFileBuffers+CloseHandle, do toque em Iniciar ate
 //     o entry point do guest: a ultima linha nomeia onde morreu.
 //  3. WriteLastError usava std::ofstream (aloca; pode falhar com a
-//     pilha estourada). Agora e CreateFileW/WriteFile/Flush diretos.
+//     pilha estourada). Agora e CreateFile2/WriteFile/Flush diretos.
 // ultimo-erro.txt: codigo/endereco/modulo da falha; inicio-jogo.log:
 // etapas; jogo-saida.log: stdout/stderr do runtime e do jogo. Tudo no
 // app data, exibido em Armazenamento > Ver Ultimo Erro / Log.
@@ -103,16 +105,27 @@ std::mutex g_stageMutex;
 
 std::string Timestamp(); // definida abaixo
 
+// CreateFile2: equivalente APP do CreateFileW (desktop). Mesma
+// semantica de acesso/compartilhamento/disposicao para os logs.
+HANDLE OpenLogFile(const std::wstring& path, DWORD access,
+                   DWORD disposition)
+{
+    CREATEFILE2_EXTENDED_PARAMETERS params{};
+    params.dwSize = sizeof(params);
+    params.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+    return CreateFile2(path.c_str(), access,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, disposition,
+                       &params);
+}
+
 void WriteFileUtf8(const std::wstring& path, const std::string& text,
                    bool append)
 {
     if (g_localFolder.empty())
         return;
-    HANDLE h = CreateFileW(path.c_str(),
+    HANDLE h = OpenLogFile(path,
                            append ? FILE_APPEND_DATA : GENERIC_WRITE,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                           append ? OPEN_ALWAYS : CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
+                           append ? OPEN_ALWAYS : CREATE_ALWAYS);
     if (h == INVALID_HANDLE_VALUE)
         return;
     DWORD written = 0;
@@ -173,26 +186,10 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// Codigos que nem sempre passam pelo filtro de nao tratadas no
-// container (pilha estourada, fastfail): registra e deixa seguir.
-LONG WINAPI FatalVeh(EXCEPTION_POINTERS* info)
-{
-    const DWORD code = info && info->ExceptionRecord
-                           ? info->ExceptionRecord->ExceptionCode : 0;
-    if (code == 0xC00000FD /* stack overflow */ ||
-        code == 0xC0000409 /* fastfail */ ||
-        code == 0xC000001D /* illegal instruction */ ||
-        code == 0xC0000094 /* integer divide by zero */)
-    {
-        char buf[512]{};
-        void* addr = info->ExceptionRecord->ExceptionAddress;
-        std::snprintf(buf, sizeof(buf),
-                      "Exceção fatal: código 0x%08lX em 0x%p (%s).",
-                      code, addr, ModuleOf(addr).c_str());
-        WriteLastError(buf);
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
+// Sem VEH no container (AddVectoredExceptionHandler e desktop):
+// stack overflow/fastfail caem no filtro SEH acima quando o sistema
+// o invoca; se nem isso rodar, a ultima linha do inicio-jogo.log
+// (flush a cada etapa) nomeia onde o processo morreu.
 
 void TerminateHandler()
 {
@@ -205,7 +202,6 @@ void InstallCrashCapture(const std::wstring& localFolder)
 {
     g_localFolder = localFolder;
     SetUnhandledExceptionFilter(UnhandledFilter);
-    AddVectoredExceptionHandler(0, FatalVeh);
     std::atexit([] {
         if (g_gameStarted.load())
             WriteLastError("O processo saiu via exit() com o jogo em "
@@ -217,9 +213,7 @@ void InstallCrashCapture(const std::wstring& localFolder)
     // Saida do runtime/jogo (printf/fprintf) para arquivo no app data:
     // UM handle compartilhado pelos fds 1 e 2 (ver comentario no topo).
     const std::wstring out = localFolder + L"\\jogo-saida.log";
-    HANDLE h = CreateFileW(out.c_str(), FILE_APPEND_DATA,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = OpenLogFile(out, FILE_APPEND_DATA, OPEN_ALWAYS);
     if (h == INVALID_HANDLE_VALUE)
     {
         StageLog("host: FALHOU abrir jogo-saida.log, erro " +
