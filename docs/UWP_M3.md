@@ -336,3 +336,13 @@ Correção entregue:
 Não declarado resolvido: prova é o próximo teste dele — iniciar; se
 não entrar nos logos, a tela de último erro tem que mostrar a etapa
 onde parou (fotografar).
+
+Run privada #12 falhou na compilação do host: `CreateFileW` e
+`AddVectoredExceptionHandler` sem declaração — o `uwp/host/main.cpp`
+nunca incluía `<windows.h>`, só subconjuntos via headers winrt.
+Correção: `<windows.h>` antes dos headers winrt (família APP já vem
+do `/DWINAPI_FAMILY=WINAPI_FAMILY_APP` dos scripts); varredura dos
+símbolos Win32 novos do arquivo (WriteFile, FlushFileBuffers,
+CloseHandle, GetLastError, GetModuleHandleExW, GetModuleFileNameW,
+WideCharToMultiByte, SetUnhandledExceptionFilter, ExitThread) —
+todos declarados por ele.

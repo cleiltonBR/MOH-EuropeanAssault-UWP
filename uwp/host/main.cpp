@@ -16,6 +16,15 @@
 // O log "moh-uwp-diagnostic.log" fica na pasta local do app e registra
 // ativação, tamanho da janela, frames apresentados, controle e botões.
 
+// windows.h primeiro (familia APP via /DWINAPI_FAMILY=WINAPI_FAMILY_APP
+// nos scripts de build): declara CreateFileW, WriteFile,
+// FlushFileBuffers, AddVectoredExceptionHandler,
+// SetUnhandledExceptionFilter, GetModuleHandleExW e demais Win32 do
+// container usados na captura de falhas. Sem ele, os headers winrt
+// so trazem subconjuntos e a run privada #12 falhou com
+// "CreateFileW/AddVectoredExceptionHandler: identifier not found".
+#include <windows.h>
+
 #include <winrt/base.h>
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.ApplicationModel.Activation.h>
