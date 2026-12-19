@@ -110,11 +110,25 @@ $cppSources = @("$hostDir\main.cpp", "$hostDir\menu.cpp", "$hostDir\game_import.
 $cSources = @("$gameSrc\main.c", "$gameSrc\recomp_manual.c",
               "$gameSrc\game_patches.c", "$gameSrc\recomp_settings.c") + $genSources
 Write-Host "M3: fontes: $($cppSources.Count) C++ + $($cSources.Count) C (gen: $($genSources.Count))"
+# Includes: replicar os PUBLIC do CMake do runtime/mygame. xboxrecomp.h
+# inclui kernel.h/d3d8_xbox.h/dsound_xbox.h/xinput_xbox.h/apu.h/
+# nv2a_*.h/qemu_shim.h, que moram em src/<modulo>/ (PUBLIC de cada lib);
+# platform/xbox_winnt.h resolve via src/. game_patches.c inclui
+# "recomp/gen/recomp_funcs.h": shim com copia do header do gen.
+$genShim = Join-Path $work "gen-include"
+New-Item -ItemType Directory -Force -Path (Join-Path $genShim "recomp\gen") | Out-Null
+Copy-Item (Join-Path $GenDir "recomp_funcs.h") (Join-Path $genShim "recomp\gen\recomp_funcs.h") -Force
 $commonOpts = @("/nologo", "/EHsc", "/O2", "/MT", "/bigobj", "/volatile:iso", "/MP",
     "/DWIN32_LEAN_AND_MEAN", "/DNOMINMAX", "/DUNICODE", "/D_UNICODE",
     "/DEA1943_UWP", "/DEA1943_FULL_GAME", "/DWINAPI_FAMILY=WINAPI_FAMILY_APP",
     "/I`"$gameSrc`"", "/I`"$gameSrc\recomp`"", "/I`"$GenDir`"",
-    "/I`"$runtimeSrc\include`"", "/c")
+    "/I`"$genShim`"",
+    "/I`"$runtimeSrc\include`"", "/I`"$runtimeSrc\src`"",
+    "/I`"$runtimeSrc\src\kernel`"", "/I`"$runtimeSrc\src\d3d`"",
+    "/I`"$runtimeSrc\src\audio`"", "/I`"$runtimeSrc\src\input`"",
+    "/I`"$runtimeSrc\src\apu`"", "/I`"$runtimeSrc\src\nv2a`"",
+    "/I`"$runtimeSrc\src\platform`"", "/I`"$runtimeSrc\src\usb`"",
+    "/I`"$runtimeSrc\src\video`"", "/c")
 function Write-Rsp([string]$path, [string[]]$lines) {
     # ASCII: caminhos do runner sao ASCII; cl/link leem rsp sem BOM.
     [IO.File]::WriteAllLines($path, $lines, [Text.Encoding]::ASCII)

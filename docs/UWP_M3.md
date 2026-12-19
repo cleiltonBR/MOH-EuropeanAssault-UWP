@@ -122,3 +122,30 @@ pelo log da run. Prova continua sendo logos/título no Xbox.
   (C/LNK/unresolved/fatal).
 - Pendente: redisparar o workflow privado e iterar o próximo erro, se
   houver. Nada provado no Xbox.
+
+## Run privada #5 e correção de includes
+
+- Job `gen`: **sucesso**. Job `package`: compilou `recomp_0001..0070+`
+  por ~8,5 min e falhou em `source/mygame/src/main.c`:
+  `xboxrecomp.h(46) fatal error C1083: Cannot open include file
+  'kernel.h'`.
+- Causa: `build-game.ps1` só passava `include/` do runtime; no CMake
+  desktop os headers internos (`kernel.h`, `d3d8_xbox.h`,
+  `dsound_xbox.h`, `xinput_xbox.h`, `apu.h`, `nv2a_state.h`,
+  `nv2a_regs.h`, `qemu_shim.h`) chegam via `target_include_directories
+  PUBLIC src/<modulo>` de cada lib, e `platform/xbox_winnt.h` via
+  `src/`. Correção: replicar todos esses `/I` (kernel, d3d, audio,
+  input, apu, nv2a, platform, usb, video + `src/`) de uma vez, para
+  não gastar uma run longa por header.
+- Antecipados da mesma família: `game_patches.c` inclui
+  `"recomp/gen/recomp_funcs.h"` (shim em `gen-include/recomp/gen/`
+  com cópia do header do gen) e `main.c` incluía `<tlhelp32.h>` sem
+  guarda — `hitch_scan` (diagnóstico de threads) desligado sob
+  `EA1943_UWP`, como já feito com dbghelp.
+- Workflow privado ganhou cache do gen (`actions/cache`, chave por
+  hash do `default.xbe` + ferramentas + `recomp_manual.c`): iterações
+  de package não regeneram os ~5 min de gen. Diff em
+  `docs/private-workflow/uwp-game-package.yml`, para colar no repo
+  privado via navegador junto do redisparo.
+- Pendente: redisparar e iterar o próximo erro, se houver. Nada
+  provado no Xbox; gen/XBE seguem só no repo privado.

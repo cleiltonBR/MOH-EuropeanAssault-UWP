@@ -41,12 +41,24 @@ jobs:
           ref: uwp/port-foundation
           path: project
 
+
+      # Cache do gen: regenerar leva ~5min e o resultado so muda se o XBE,
+      # as ferramentas ou o recomp_manual.c mudarem. Cache fica no repo
+      # privado (mesmo nivel de sigilo do artefato do gen).
+      - name: Cache fresh gen
+        id: cache-gen
+        uses: actions/cache@v4
+        with:
+          path: project/private-output/gen
+          key: ea1943-gen-${{ hashFiles('private-input/default.xbe', 'project/source/xboxrecomp-0.16.0/tools/**', 'project/source/mygame/src/recomp_manual.c') }}
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install analysis dependency
+        if: steps.cache-gen.outputs.cache-hit != 'true'
         run: python -m pip install --upgrade pip capstone
 
       - name: Verify private XBE
@@ -64,12 +76,14 @@ jobs:
           PY
 
       - name: Parse XBE
+        if: steps.cache-gen.outputs.cache-hit != 'true'
         working-directory: project/source/xboxrecomp-0.16.0
         run: |
           mkdir -p ../../analysis
           python -m tools.xbe_parser ../../../private-input/default.xbe --json ../../analysis/moh_analysis.json
 
       - name: Disassemble executable section
+        if: steps.cache-gen.outputs.cache-hit != 'true'
         working-directory: project/source/xboxrecomp-0.16.0
         run: |
           mkdir -p ../../analysis/disasm
@@ -78,6 +92,7 @@ jobs:
             --text-only --output ../../analysis/disasm --force -v
 
       - name: Identify library and game functions
+        if: steps.cache-gen.outputs.cache-hit != 'true'
         working-directory: project/source/xboxrecomp-0.16.0
         run: |
           mkdir -p ../../analysis/func_id
@@ -88,6 +103,7 @@ jobs:
             --output ../../analysis/func_id --verbose
 
       - name: Recover calling conventions and signatures
+        if: steps.cache-gen.outputs.cache-hit != 'true'
         working-directory: project/source/xboxrecomp-0.16.0
         run: |
           mkdir -p ../../analysis/abi
@@ -97,6 +113,7 @@ jobs:
             --output-dir ../../analysis/abi -v
 
       - name: Recompile functions to private workspace
+        if: steps.cache-gen.outputs.cache-hit != 'true'
         working-directory: project/source/xboxrecomp-0.16.0
         run: |
           mkdir -p ../../private-output/gen ../../private-output/recomp-report

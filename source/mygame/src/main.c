@@ -473,6 +473,7 @@ static LONGLONG hw_now(void)
 /* During a stall: which threads of the process are busy, and where. Two cycle-count reads 25 ms apart rank
  * the threads; the busiest few are frozen for a moment to read their instruction pointer, named as
  * module+offset (our exe, d3d11, the GPU driver, ...). One [HITCH-THREADS] line each. */
+#ifndef EA1943_UWP
 #include <tlhelp32.h>
 static void hitch_scan(void)
 {
@@ -566,6 +567,9 @@ static void hitch_scan(void)
     for (i = 0; i < shown; i++)
         fprintf(stderr, "%s\n", out[i]);
 }
+#else
+static void hitch_scan(void) { /* sem tlhelp32 no container UWP: diagnostico de threads desligado */ }
+#endif
 
 static DWORD WINAPI hitch_thread(LPVOID unused)
 {
