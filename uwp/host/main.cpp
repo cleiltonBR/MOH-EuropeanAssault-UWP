@@ -193,6 +193,25 @@ std::string ModuleOffset(void* addr)
     return "+?";
 }
 
+// Varredura da pilha em funcao separada, sem objetos com destrutor:
+// __try dentro de funcao que exige unwinding de objetos C++ e erro
+// C2712 (run privada #23). Retorna quantos enderecos de retorno
+// (offsets no exe) foram achados, ate maxOut.
+int ScanStackReturns(uintptr_t rsp, uintptr_t base, uintptr_t* out,
+                     int maxOut)
+{
+    const uintptr_t* sp = reinterpret_cast<const uintptr_t*>(rsp);
+    int found = 0;
+    for (int i = 0; i < 512 && found < maxOut; ++i)
+    {
+        uintptr_t v = 0;
+        __try { v = sp[i]; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+        if (v > base && v < base + 0x4000000)
+            out[found++] = v - base;
+    }
+    return found;
+}
+
 LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
 {
     char buf[2048]{};
@@ -225,22 +244,17 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
     {
         HMODULE exe = GetModuleHandleW(nullptr);
         const uintptr_t base = reinterpret_cast<uintptr_t>(exe);
-        const uintptr_t* sp = reinterpret_cast<const uintptr_t*>(
-            info->ContextRecord->Rsp);
+        uintptr_t offsets[8]{};
+        const int found = ScanStackReturns(
+            static_cast<uintptr_t>(info->ContextRecord->Rsp), base,
+            offsets, 8);
         std::string frames;
-        int found = 0;
-        for (int i = 0; i < 512 && found < 8; ++i)
+        for (int i = 0; i < found; ++i)
         {
-            uintptr_t v = 0;
-            __try { v = sp[i]; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
-            if (v > base && v < base + 0x4000000)
-            {
-                char f[48]{};
-                std::snprintf(f, sizeof(f), " exe+0x%llX",
-                              static_cast<unsigned long long>(v - base));
-                frames += f;
-                ++found;
-            }
+            char f[48]{};
+            std::snprintf(f, sizeof(f), " exe+0x%llX",
+                          static_cast<unsigned long long>(offsets[i]));
+            frames += f;
         }
         if (found)
             detail += " Pilha (retornos):" + frames + ".";

@@ -613,3 +613,7 @@ no exe e retornos da pilha como offsets, para mapear a funcao.
 Dispatch kernel sem bridge ja retornava 0; agora tambem nomeia o
 ordinal/caller no log de etapas em vez de seguir mudo. Nada
 declarado resolvido sem logos/titulo no Xbox.
+Run privada #23 falhou na compilacao do host: main.cpp error C2712
+(__try em funcao com objetos C++ que exigem unwinding). Varredura
+de pilha movida para ScanStackReturns, funcao separada sem objetos
+com destrutor; comportamento identico.
