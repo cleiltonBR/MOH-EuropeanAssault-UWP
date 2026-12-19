@@ -328,6 +328,8 @@ NTSTATUS __stdcall xbox_NtDuplicateObject(
 
     if (!TargetHandle)
         return STATUS_INVALID_PARAMETER;
+    if (!SourceHandle || SourceHandle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
 
     /* Xbox DUPLICATE_CLOSE_SOURCE = 0x1, same as Win32 */
     if (Options & 0x1)
@@ -362,6 +364,8 @@ NTSTATUS __stdcall xbox_NtSuspendThread(
      * the two are not interchangeable: -1 must become an error status rather
      * than a suspend count of 0xFFFFFFFF.
      */
+    if (!ThreadHandle || ThreadHandle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
     prev = SuspendThread(ThreadHandle);
     if (prev == (DWORD)-1) {
         xbox_log(XBOX_LOG_ERROR, XBOX_LOG_THREAD,
@@ -385,6 +389,8 @@ NTSTATUS __stdcall xbox_NtResumeThread(
     DWORD prev;
 
     /* Mirror of NtSuspendThread: (DWORD)-1 is failure, not a count. */
+    if (!ThreadHandle || ThreadHandle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
     prev = ResumeThread(ThreadHandle);
     if (prev == (DWORD)-1) {
         xbox_log(XBOX_LOG_ERROR, XBOX_LOG_THREAD,

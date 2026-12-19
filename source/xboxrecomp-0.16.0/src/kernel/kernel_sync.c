@@ -97,6 +97,8 @@ NTSTATUS __stdcall xbox_NtSetEvent(HANDLE EventHandle, PLONG PreviousState)
     if (PreviousState)
         *PreviousState = 0; /* We don't track previous state */
 
+    if (!EventHandle || EventHandle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
     if (!SetEvent(EventHandle)) {
         xbox_log(XBOX_LOG_ERROR, XBOX_LOG_SYNC,
             "NtSetEvent: SetEvent failed for handle %p (error %u)",
@@ -121,7 +123,8 @@ LONG __stdcall xbox_KeSetEvent(PVOID Event, LONG Increment, BOOLEAN Wait)
     (void)Wait;
 
     /* We can't easily query previous state, so just set and return 0 */
-    SetEvent(hEvent);
+    if (hEvent && hEvent != INVALID_HANDLE_VALUE)
+        SetEvent(hEvent);
     return 0;
 }
 
@@ -163,6 +166,8 @@ NTSTATUS __stdcall xbox_NtReleaseSemaphore(
     LONG ReleaseCount,
     PLONG PreviousCount)
 {
+    if (!SemaphoreHandle || SemaphoreHandle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
     if (!ReleaseSemaphore(SemaphoreHandle, ReleaseCount, PreviousCount)) {
         xbox_log(XBOX_LOG_ERROR, XBOX_LOG_SYNC,
             "NtReleaseSemaphore: failed for handle %p (error %u)",
@@ -199,8 +204,11 @@ NTSTATUS __stdcall xbox_NtWaitForSingleObject(
     BOOLEAN Alertable,
     PLARGE_INTEGER Timeout)
 {
-    DWORD ms = xbox_nt_timeout_to_ms(Timeout);
-    DWORD result = WaitForSingleObjectEx(Handle, ms, Alertable);
+    DWORD ms, result;
+    if (!Handle || Handle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
+    ms = xbox_nt_timeout_to_ms(Timeout);
+    result = WaitForSingleObjectEx(Handle, ms, Alertable);
     return xbox_wait_result_to_ntstatus(result, 1);
 }
 
@@ -220,6 +228,8 @@ NTSTATUS __stdcall xbox_NtWaitForSingleObjectEx(
      */
     (void)WaitMode;
 
+    if (!Handle || Handle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
     result = WaitForSingleObjectEx(Handle, ms, Alertable);
     return xbox_wait_result_to_ntstatus(result, 1);
 }
@@ -237,6 +247,14 @@ NTSTATUS __stdcall xbox_NtWaitForMultipleObjectsEx(
 
     /* WaitType: 0 = WaitAll, 1 = WaitAny (matches NT definitions) */
     bWaitAll = (WaitType == 0) ? TRUE : FALSE;
+    {
+        ULONG i;
+        if (!Handles || !Count)
+            return STATUS_INVALID_PARAMETER;
+        for (i = 0; i < Count; i++)
+            if (!Handles[i] || Handles[i] == INVALID_HANDLE_VALUE)
+                return STATUS_INVALID_HANDLE;
+    }
 
     result = WaitForMultipleObjectsEx(Count, Handles, bWaitAll, ms, Alertable);
     return xbox_wait_result_to_ntstatus(result, Count);
@@ -258,7 +276,10 @@ NTSTATUS __stdcall xbox_KeWaitForSingleObject(
     (void)WaitMode;
 
     HANDLE hObject = (HANDLE)Object;
-    DWORD ms = xbox_nt_timeout_to_ms(Timeout);
+    DWORD ms;
+    if (!hObject || hObject == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
+    ms = xbox_nt_timeout_to_ms(Timeout);
     DWORD result = WaitForSingleObjectEx(hObject, ms, Alertable);
     return xbox_wait_result_to_ntstatus(result, 1);
 }
@@ -278,7 +299,14 @@ NTSTATUS __stdcall xbox_KeWaitForMultipleObjects(
     (void)WaitBlockArray;
 
     BOOL bWaitAll = (WaitType == 0) ? TRUE : FALSE;
-    DWORD ms = xbox_nt_timeout_to_ms(Timeout);
+    DWORD ms;
+    ULONG i;
+    if (!Objects || !Count)
+        return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < Count; i++)
+        if (!Objects[i] || Objects[i] == INVALID_HANDLE_VALUE)
+            return STATUS_INVALID_HANDLE;
+    ms = xbox_nt_timeout_to_ms(Timeout);
 
     /* Objects[] is an array of PVOID which we treat as HANDLE[] */
     DWORD result = WaitForMultipleObjectsEx(Count, (HANDLE*)Objects,
@@ -572,6 +600,8 @@ BOOLEAN __stdcall xbox_KeSynchronizeExecution(
 
 NTSTATUS __stdcall xbox_NtClearEvent(HANDLE EventHandle)
 {
+    if (!EventHandle || EventHandle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
     if (!ResetEvent(EventHandle)) {
         xbox_log(XBOX_LOG_ERROR, XBOX_LOG_SYNC,
             "NtClearEvent: ResetEvent failed (error %u)", GetLastError());
@@ -619,6 +649,8 @@ NTSTATUS __stdcall xbox_NtReleaseMutant(HANDLE MutantHandle, PLONG PreviousCount
      * an ignore-me out-param; report 0 (the count before this release took it
      * to unheld) rather than leaving the caller's storage uninitialised.
      */
+    if (!MutantHandle || MutantHandle == INVALID_HANDLE_VALUE)
+        return STATUS_INVALID_HANDLE;
     if (!ReleaseMutex(MutantHandle)) {
         DWORD err = GetLastError();
         xbox_log(XBOX_LOG_ERROR, XBOX_LOG_SYNC,

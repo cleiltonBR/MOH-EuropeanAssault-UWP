@@ -171,6 +171,8 @@ std::string ModuleOf(void* addr)
     return "(módulo desconhecido)";
 }
 
+extern "C" void ea1943_kernel_ring_dump();
+
 LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
 {
     char buf[1024]{};
@@ -183,6 +185,9 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
                   "O jogo fechou; esta falha ficou registrada.",
                   code, addr, ModuleOf(addr).c_str());
     WriteLastError(buf);
+    // Anel das ultimas 200 chamadas kernel (runtime) no log de etapas:
+    // nomeia a chamada/thread onde o processo morreu.
+    ea1943_kernel_ring_dump();
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -193,6 +198,7 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
 
 void TerminateHandler()
 {
+    ea1943_kernel_ring_dump();
     WriteLastError("std::terminate: o jogo abortou (excecao C++ nao "
                    "tratada ou abort). Esta falha ficou registrada.");
     std::abort();
@@ -881,8 +887,11 @@ extern "C" void ea1943_stage_log(const char* msg)
     StageLog(msg ? msg : "(etapa sem texto)");
 }
 
+extern "C" void ea1943_kernel_ring_dump();
+
 extern "C" void ea1943_fatal_exit(const char* why, int code)
 {
+    ea1943_kernel_ring_dump();
     WriteLastError(why ? why : "Saida fatal do jogo sem motivo.");
     g_gameThreadCode.store(code);
     g_gameThreadDone.store(true);

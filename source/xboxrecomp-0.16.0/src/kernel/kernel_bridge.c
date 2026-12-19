@@ -3116,7 +3116,8 @@ static void kernel_vblank_arm(int raised)
     }
     xbox_VblankArmBits(&BRIDGE_MEM32(XBOX_NV2A_REG_BASE + NV2A_PCRTC_INTR_0),
                        &g_vbl_tick_busy, raised);
-    SetEvent(g_vbl_ack_event);
+    if (g_vbl_ack_event)
+        SetEvent(g_vbl_ack_event);
 }
 
 
@@ -3923,7 +3924,8 @@ static void kernel_set_timer(uint32_t timer_va, long long due_100ns,
     if (!g_timer_started) {
         InitializeCriticalSection(&g_timer_lock);
         g_timer_started = 1;
-        CloseHandle(CreateThread(NULL, 0, kernel_timer_thread, NULL, 0, NULL));
+        { HANDLE th = CreateThread(NULL, 0, kernel_timer_thread, NULL, 0, NULL);
+          if (th) CloseHandle(th); }
     }
 
     EnterCriticalSection(&g_timer_lock);
@@ -8698,7 +8700,10 @@ static void bridge_KePulseEvent(void)
     }
     h = ke_shadow_lookup(guest_va);
     if (!h)
-        h = XBOX_TO_NATIVE(guest_va);
+        h = bridge_resolve_handle_checked(guest_va);
+    /* No XBOX_TO_NATIVE fallback (see KeSetEvent): a guest VA as HANDLE
+     * raises STATUS_INVALID_HANDLE on the Xbox. Unknown object: pulse
+     * nothing, previous state 0 -- the desktop outcome. */
     if (h)
         PulseEvent(h);
 
@@ -8720,7 +8725,7 @@ static void bridge_KeReleaseMutant(void)
 
     h = ke_shadow_lookup(guest_va);
     if (!h)
-        h = XBOX_TO_NATIVE(guest_va);
+        h = bridge_resolve_handle_checked(guest_va);
     if (h)
         ReleaseMutex(h);
 
@@ -8741,7 +8746,7 @@ static void bridge_KeReleaseSemaphore(void)
 
     h = ke_shadow_lookup(guest_va);
     if (!h)
-        h = XBOX_TO_NATIVE(guest_va);
+        h = bridge_resolve_handle_checked(guest_va);
     if (h)
         ReleaseSemaphore(h, (LONG)adjustment, NULL);
 
@@ -8992,9 +8997,19 @@ static void bridge_KeSetEventBoostPriority(void)
 
     (void)increment;
 
+    {
+        int type;
+        HANDLE ge = ke_guest_event(guest_va, &type);
+        if (ge) {
+            BRIDGE_MEM32(guest_va + 4) = 1;
+            SetEvent(ge);
+            g_eax = 0;
+            return;
+        }
+    }
     h = ke_shadow_lookup(guest_va);
     if (!h)
-        h = XBOX_TO_NATIVE(guest_va);
+        h = bridge_resolve_handle_checked(guest_va);
     if (h)
         SetEvent(h);
 
@@ -11048,6 +11063,93 @@ static void kernel_thunk_dispatch(void)
         xbox_GuestCpuAcquire();
 }
 
+#ifdef XBOXRECOMP_UWP
+/* Anel das ultimas 200 chamadas kernel do guest (todas as threads).
+ * As primeiras 64 vao direto ao inicio-jogo.log (abaixo); depois disso
+ * so o anel guarda, sem custo de arquivo no gameplay. Na falha, o host
+ * chama ea1943_kernel_ring_dump() e o anel inteiro entra no log com
+ * flush por linha: a ultima chamada sem "-> retornou" nomeia onde o
+ * processo morreu, em qual thread. Foi o que faltou no log de
+ * 2026-12-19 (0.2.15.0): chamadas #60-#64 (RtlEqualString 279 /
+ * RtlInitAnsiString 289) retornaram 0 e a excecao 0xC0000008 veio
+ * ~1 s depois, fora da janela das 64 primeiras. */
+#define EA1943_KERNEL_RING 200
+static char g_kernel_ring[EA1943_KERNEL_RING][224];
+static volatile LONG64 g_kernel_ring_seq;
+static volatile LONG g_kernel_ring_lock;
+
+static void kernel_ring_lock(void)
+{
+    while (InterlockedCompareExchange(&g_kernel_ring_lock, 1, 0) != 0)
+        YieldProcessor();
+}
+static void kernel_ring_unlock(void)
+{
+    InterlockedExchange(&g_kernel_ring_lock, 0);
+}
+
+/* Registra a entrada; devolve o numero de sequencia da chamada. */
+static LONG64 kernel_ring_enter(ULONG ordinal, int slot, uint32_t ret,
+                                uint32_t a0, uint32_t a1, uint32_t a2,
+                                uint32_t a3)
+{
+    LONG64 seq = InterlockedIncrement64(&g_kernel_ring_seq);
+    kernel_ring_lock();
+    snprintf(g_kernel_ring[seq % EA1943_KERNEL_RING],
+             sizeof g_kernel_ring[0],
+             "kernel #%lld tid=%lu ordinal %u slot %d ret=0x%08X "
+             "args=%08X %08X %08X %08X",
+             (long long)seq, (unsigned long)GetCurrentThreadId(),
+             ordinal, slot, ret, a0, a1, a2, a3);
+    kernel_ring_unlock();
+    return seq;
+}
+
+static void kernel_ring_leave(LONG64 seq, uint32_t eax)
+{
+    char *line;
+    size_t len;
+    kernel_ring_lock();
+    line = g_kernel_ring[seq % EA1943_KERNEL_RING];
+    /* So completa se o slot ainda for desta chamada (anel nao girou). */
+    {
+        char head[32];
+        snprintf(head, sizeof head, "kernel #%lld ", (long long)seq);
+        if (strncmp(line, head, strlen(head)) == 0) {
+            len = strlen(line);
+            snprintf(line + len, sizeof g_kernel_ring[0] - len,
+                     " -> retornou 0x%08X", eax);
+        }
+    }
+    kernel_ring_unlock();
+}
+
+void ea1943_kernel_ring_dump(void)
+{
+    extern void ea1943_stage_log(const char *msg);
+    LONG64 total = g_kernel_ring_seq;
+    LONG64 first = total > EA1943_KERNEL_RING
+                       ? total - EA1943_KERNEL_RING + 1 : 1;
+    LONG64 seq;
+    char head[128];
+    snprintf(head, sizeof head,
+             "anel kernel: ultimas %lld de %lld chamadas "
+             "(sem '-> retornou' = onde parou)",
+             (long long)(total >= first ? total - first + 1 : 0),
+             (long long)total);
+    ea1943_stage_log(head);
+    for (seq = first; seq <= total; seq++) {
+        char line[224];
+        kernel_ring_lock();
+        snprintf(line, sizeof line, "%s",
+                 g_kernel_ring[seq % EA1943_KERNEL_RING]);
+        kernel_ring_unlock();
+        if (line[0])
+            ea1943_stage_log(line);
+    }
+}
+#endif /* XBOXRECOMP_UWP */
+
 static void kernel_thunk_dispatch_body(void)
 {
     int slot = g_kernel_dispatch_slot;
@@ -11161,27 +11263,31 @@ static void kernel_thunk_dispatch_body(void)
     }
 
 #ifdef XBOXRECOMP_UWP
-    /* Primeiras chamadas kernel do guest no log de etapas (flush a cada
-     * linha via host): se o processo morrer dentro de uma bridge, a
-     * ultima linha "kernel #N ordinal X ..." sem o "-> retornou"
-     * correspondente nomeia a chamada exata. Foi o que faltou no log
-     * do Xbox de 2026-12-19 (0.2.14.0): etapas ok ate o entry point,
-     * excecao 0xC0000008, e nenhuma linha dizendo em qual chamada.
-     * Limitado as primeiras 64: boot inteiro, sem custo no gameplay. */
-    if (g_kernel_call_count <= 64) {
-        extern void ea1943_stage_log(const char *msg);
-        char line[192];
+    /* Primeiras 64 chamadas kernel do guest direto no log de etapas
+     * (flush a cada linha via host) e TODAS no anel das ultimas 200
+     * (despejado no log pela captura de falha do host): se o processo
+     * morrer dentro de uma bridge, a ultima linha sem o "-> retornou"
+     * nomeia a chamada e a thread exatas. */
+    LONG64 ring_seq;
+    {
         uint32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
         if (bridge_va_mapped(g_esp, 16)) {
             a0 = STACK_ARG(0); a1 = STACK_ARG(1);
             a2 = STACK_ARG(2); a3 = STACK_ARG(3);
         }
-        snprintf(line, sizeof line,
-                 "kernel #%lld ordinal %u slot %d ret=0x%08X "
-                 "args=%08X %08X %08X %08X",
-                 g_kernel_call_count, ordinal, slot,
-                 g_xbox_kernel_caller, a0, a1, a2, a3);
-        ea1943_stage_log(line);
+        ring_seq = kernel_ring_enter(ordinal, slot, g_xbox_kernel_caller,
+                                     a0, a1, a2, a3);
+        if (ring_seq <= 64) {
+            extern void ea1943_stage_log(const char *msg);
+            char line[224];
+            snprintf(line, sizeof line,
+                     "kernel #%lld tid=%lu ordinal %u slot %d ret=0x%08X "
+                     "args=%08X %08X %08X %08X",
+                     (long long)ring_seq,
+                     (unsigned long)GetCurrentThreadId(), ordinal, slot,
+                     g_xbox_kernel_caller, a0, a1, a2, a3);
+            ea1943_stage_log(line);
+        }
     }
 #endif
     if (bridge) {
@@ -11215,12 +11321,14 @@ static void kernel_thunk_dispatch_body(void)
     }
 
 #ifdef XBOXRECOMP_UWP
-    if (g_kernel_call_count <= 64) {
+    kernel_ring_leave(ring_seq, g_eax);
+    if (ring_seq <= 64) {
         extern void ea1943_stage_log(const char *msg);
-        char line[128];
+        char line[160];
         snprintf(line, sizeof line,
-                 "kernel #%lld ordinal %u -> retornou 0x%08X",
-                 g_kernel_call_count, ordinal, g_eax);
+                 "kernel #%lld tid=%lu ordinal %u -> retornou 0x%08X",
+                 (long long)ring_seq,
+                 (unsigned long)GetCurrentThreadId(), ordinal, g_eax);
         ea1943_stage_log(line);
     }
 #endif

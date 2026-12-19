@@ -1105,7 +1105,8 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 #else
     setvbuf(stderr, NULL, _IOFBF, 1u << 20);
 #endif
-    CloseHandle(CreateThread(NULL, 0, stderr_flush_thread, NULL, 0, NULL));
+    { HANDLE th_ = CreateThread(NULL, 0, stderr_flush_thread, NULL, 0, NULL);
+      if (th_) CloseHandle(th_); }
 
     /* This title builds KEVENTs itself (no KeInitializeEvent); without host
      * shadows its KeWaitForMultipleObjects fails at once and spins forever. */

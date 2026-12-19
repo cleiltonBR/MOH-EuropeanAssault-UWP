@@ -1889,8 +1889,9 @@ static void xbox_Nv2aAckStart(void)
         if (s_flush_ahead) {
             fprintf(stderr, "  NV2A: PFB flush answered while the executor is"
                             " within %u bytes\n", s_flush_ahead);
-            CloseHandle(CreateThread(NULL, 0, nv2a_flush_ack_thread,
-                                     g_nv2a_memory, 0, NULL));
+            { HANDLE th_ = CreateThread(NULL, 0, nv2a_flush_ack_thread,
+                                     g_nv2a_memory, 0, NULL);
+              if (th_) CloseHandle(th_); }
         }
     }
     if (g_nv2a_ack_thread) {
@@ -2546,7 +2547,8 @@ void xbox_WatchInit(void)
     if (g_watch_derefs) {
         fprintf(stderr, "  WATCH: resolving %u-deep chain from 0x%08X "
                         "+0x%X\n", g_watch_derefs, g_watch_root, g_watch_off);
-        CloseHandle(CreateThread(NULL, 0, watch_resolver, NULL, 0, NULL));
+        { HANDLE th_ = CreateThread(NULL, 0, watch_resolver, NULL, 0, NULL);
+          if (th_) CloseHandle(th_); }
         return;
     }
     watch_arm(g_watch_root + g_watch_off);
@@ -3039,7 +3041,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
     if (!g_memory_base) {
         fprintf(stderr, "xbox_MemoryLayoutInit: failed to map base view (%zu KB)\n",
                 g_memory_size / 1024);
-        CloseHandle(g_mapping_handle);
+        if (g_mapping_handle) CloseHandle(g_mapping_handle);
         g_mapping_handle = NULL;
         return FALSE;
     }

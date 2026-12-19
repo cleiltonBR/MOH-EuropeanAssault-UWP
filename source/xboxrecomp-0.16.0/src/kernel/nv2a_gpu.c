@@ -580,7 +580,9 @@ static ID3D11PixelShader *pss_lookup(const PSConsts *pc)
         if (s_pss_on) {
             InitializeCriticalSection(&s_pss_lock);
             s_pss_event = CreateEventA(NULL, FALSE, FALSE, NULL);
-            CloseHandle(CreateThread(NULL, 0, pss_worker, NULL, 0, NULL));
+            { HANDLE th_ = CreateThread(NULL, 0, pss_worker, NULL, 0, NULL);
+              if (th_) CloseHandle(th_); else s_pss_on = 0; }
+            if (!s_pss_event) s_pss_on = 0;
         }
     }
     if (!s_pss_on)
@@ -616,7 +618,7 @@ static ID3D11PixelShader *pss_lookup(const PSConsts *pc)
     } else
         e->state = 3;
     LeaveCriticalSection(&s_pss_lock);
-    SetEvent(s_pss_event);
+    if (s_pss_event) SetEvent(s_pss_event);
     return s_ps;
 }
 

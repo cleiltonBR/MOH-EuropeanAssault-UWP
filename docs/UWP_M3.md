@@ -413,3 +413,39 @@ declarar ok no log de etapas.
 
 Não declarado resolvido: prova é logos/título no Xbox dele; se cair,
 a foto do log agora nomeia a chamada kernel exata.
+
+## Log do Xbox 0.2.15.0 — ainda 0xC0000008, depois da 64ª chamada
+
+Foto do Cleilton (2026-12-19, `3243837_6_cpid.jpg`): exceção
+0xC0000008 no ntdll, mesmo endereço, mas as chamadas kernel #60–#64
+todas retornaram 0. Ordinais identificados: **279 = RtlEqualString**
+(slot 97) e **289 = RtlInitAnsiString** (slot 6) alternando, com o
+ponteiro da string avançando (0x10650, 0x10656, ...) — varredura de
+strings do boot, inofensiva. A falha veio ~1 s depois da #64, fora da
+janela instrumentada: outra thread ou chamada não registrada.
+
+Varredura de handles fora da bridge já corrigida achou a mesma classe
+de defeito em quatro bridges que recebem VA do guest (não token) e
+ainda tinham fallback `h = XBOX_TO_NATIVE(guest_va)` — VA do guest
+como HANDLE direto no Win32: **KePulseEvent (123), KeReleaseMutant
+(131), KeReleaseSemaphore (132) e KeSetEventBoostPriority (146)**.
+Corrigidas no padrão do KeSetEvent: guest-event/shadow/token checado,
+senão nada é sinalizado e o guest vê o resultado do desktop. Também
+guardados: `SetEvent(g_vbl_ack_event)` com evento possivelmente NULL;
+todo `CloseHandle(CreateThread(...))` de arquivo compilado no UWP
+(thread que não nasce devolve NULL e `CloseHandle(NULL)` levanta
+0xC0000008 no container); eventos internos de pool/pss com fallback
+para caminho de uma thread se a criação falhar; e as `xbox_Nt*/Ke*`
+de kernel_sync/kernel_thread devolvendo STATUS_INVALID_HANDLE para
+NULL/INVALID sem tocar o Win32. Restantes `CloseHandle(CreateThread)`
+são de arquivos desktop fora do build UWP (mkb_input, recomp_settings,
+sampler/hitch/PGO guardados).
+
+Instrumentação ampliada: anel das **últimas 200 chamadas kernel**
+(todas as threads, com tid, ordinal, slot, ret, args e resultado) em
+memória; as primeiras 64 seguem direto no `inicio-jogo.log` e, na
+falha, o host despeja o anel inteiro no log (filtro de exceção,
+terminate e saída fatal) com flush por linha. A próxima foto nomeia a
+chamada e a thread exatas onde parou, mesmo depois da 64ª.
+
+Não declarado resolvido: prova continua sendo logos/título no Xbox.

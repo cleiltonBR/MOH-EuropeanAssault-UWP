@@ -3319,8 +3319,10 @@ static int raster_pool_size(void)
             s_pool.done = CreateEventA(NULL, FALSE, FALSE, NULL);
             for (k = 0; k < n - 1; k++) {
                 s_pool.start[k] = CreateEventA(NULL, FALSE, FALSE, NULL);
-                CloseHandle(CreateThread(NULL, 0, raster_worker,
-                                         (LPVOID)(intptr_t)k, 0, NULL));
+                { HANDLE th_ = CreateThread(NULL, 0, raster_worker,
+                                         (LPVOID)(intptr_t)k, 0, NULL);
+                  if (th_) CloseHandle(th_); else s_pool.n = 1; }
+                if (!s_pool.start[k] || !s_pool.done) s_pool.n = 1;
             }
         }
     }
@@ -3341,11 +3343,11 @@ static void xf_rows_parallel(const XfTri *T, int ntris, long px,
     s_pool.ntris = ntris;
     s_pool.pending = n - 1;
     for (k = 0; k < n - 1; k++)
-        SetEvent(s_pool.start[k]);
+        if (s_pool.start[k]) SetEvent(s_pool.start[k]);
     {
         XfCount mine = {0, 0, 0};
         xf_rows_owned(T, ntris, n - 1, n, &mine);
-        WaitForSingleObject(s_pool.done, INFINITE);
+        if (s_pool.done) WaitForSingleObject(s_pool.done, INFINITE);
         total->depth_fail += mine.depth_fail;
         total->pixels += mine.pixels;
         total->zpass += mine.zpass;
@@ -4374,7 +4376,9 @@ static void par_for(uint32_t total, ParFn fn)
             s_par.n = NV_VS_MT_MAX;
         for (k = 0; k < s_par.n - 1; k++) {
             s_par.start[k] = CreateEventA(NULL, FALSE, FALSE, NULL);
-            CloseHandle(CreateThread(NULL, 0, par_worker, (LPVOID)(intptr_t)k, 0, NULL));
+            { HANDLE th_ = CreateThread(NULL, 0, par_worker, (LPVOID)(intptr_t)k, 0, NULL);
+              if (th_) CloseHandle(th_); else s_par.n = 1; }
+            if (!s_par.start[k]) s_par.n = 1;
         }
     }
     if (s_par.n <= 1) {
@@ -4386,7 +4390,7 @@ static void par_for(uint32_t total, ParFn fn)
     InterlockedExchange(&s_par.pending, s_par.n - 1);
     InterlockedIncrement(&s_par.gen);
     for (k = 0; k < s_par.n - 1; k++)
-        if (s_par.asleep[k])
+        if (s_par.asleep[k] && s_par.start[k])
             SetEvent(s_par.start[k]);
     {
         uint32_t b, e;
