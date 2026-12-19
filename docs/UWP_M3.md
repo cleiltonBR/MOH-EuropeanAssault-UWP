@@ -149,3 +149,29 @@ pelo log da run. Prova continua sendo logos/título no Xbox.
   privado via navegador junto do redisparo.
 - Pendente: redisparar e iterar o próximo erro, se houver. Nada
   provado no Xbox; gen/XBE seguem só no repo privado.
+
+## Run privada #6 e código desktop do mygame
+
+- Job `gen`: **sucesso** (cache do gen salvo). Job `package`:
+  compilou `recomp_0000..0072` e falhou em
+  `source/mygame/src/recomp_settings.c` com `C2065`:
+  `STARTF_USESHOWWINDOW`, `ps`, `MAPVK_VSC_TO_VK_EX`, `WNDCLASSA` —
+  a janela Win32/GDI de "Recomp Settings" não existe no container.
+- Correção: sob `EA1943_UWP`, `recomp_settings.c` inteiro fica fora e
+  só expõe `rs_startup`/`rs_install` documentados — quem manda nas
+  opções é o menu do host (`uwp/host/menu.cpp`, `settings.ini` no app
+  data, já aplicado antes do jogo iniciar); sem sequestro do item
+  Credits nem thread de hotkey. Ajustes exclusivos da tela desktop
+  (sangue, corpos, chuva) ficam nos padrões do jogo até serem
+  expostos no menu do host — registrado, não fingido.
+- Varredura antecipada da mesma família em `mygame/src/*.c`:
+  `GetAsyncKeyState`/`GetForegroundWindow`/
+  `GetWindowThreadProcessId` (teclas de dev F9/F10/F11/Insert/[ ],
+  sem teclado no Xbox = nunca pressionadas) condicionados em
+  `game_patches.c`, `ai_aim.c` e `recomp_manual.c`; carga dinâmica
+  de XInput (`LoadLibraryA`/`GetProcAddress`, fora da família APP)
+  fora no UWP — o pad chega pelo input do runtime/host. Em `main.c`:
+  sampler de thread, pinning por CPU sets e hitch thread
+  (diagnósticos desktop) desligados sob `EA1943_UWP`.
+- Pendente: redisparar o workflow privado e iterar o próximo erro,
+  se houver. Nada provado no Xbox; gen/XBE só no repo privado.

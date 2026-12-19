@@ -15,6 +15,28 @@
  * at the next start (rs_startup, called first thing in WinMain); the mouse
  * speed and invert are read by input/mkb_input.c; the rest are live.
  */
+/*
+ * EA1943_UWP: a janela Win32/GDI de "Recomp Settings" nao existe no
+ * container do Xbox (WNDCLASS/CreateWindow/CreateProcess/MAPVK nao sao
+ * APIs da familia APP). No UWP quem manda nas opcoes e o menu do host
+ * (uwp/host/menu.cpp: graficos/audio/controles/armazenamento, salvo em
+ * settings.ini no app data) -- comportamento real, nao stub: rs_startup
+ * nao le recomp_settings.ini ao lado do exe (caminho inexistente no
+ * container; o host ja aplicou as opcoes dele antes de iniciar o jogo)
+ * e rs_install nao sequestra o item Credits nem thread de hotkey
+ * (sem teclado/janela desktop; o menu do host abre pelo botao Menu).
+ * Valores padrao do jogo valem para os ajustes exclusivos desta tela
+ * (sangue, corpos, chuva etc.) ate serem expostos no menu do host.
+ */
+#ifdef EA1943_UWP
+#include <stdio.h>
+void rs_startup(void)
+{
+    fprintf(stderr, "[UWP] recomp_settings desktop desligado; opcoes pelo menu do host\n");
+}
+void rs_install(void) { }
+#else
+
 
 #include <windows.h>
 #include <stdio.h>
@@ -2103,3 +2125,5 @@ void rs_install(void)
         CloseHandle(CreateThread(NULL, 0, rs_hotkey_thread, NULL, 0, NULL));
     }
 }
+
+#endif /* EA1943_UWP */

@@ -412,6 +412,23 @@ void sub_002DE0C0_enter(void)
  * overrides: overriding these functions changed codegen elsewhere and broke
  * boot. */
 #include <windows.h>
+#ifdef EA1943_UWP
+/* Teclas de dev/diagnostico (F9/F10/F11, Insert, [ ]) nao existem no
+ * Xbox: GetAsyncKeyState/GetForegroundWindow nao sao familia APP.
+ * Retornar 0 = tecla nunca pressionada, que e o comportamento real sem
+ * teclado; gameplay e controle nao passam por aqui. */
+#define GetAsyncKeyState(vk) (0)
+#define GetForegroundWindow() ((HWND)0)
+#define GetWindowThreadProcessId(hwnd, pid) (0)
+#ifndef VK_DELETE
+#define VK_DELETE 0x2E
+#define VK_HOME 0x24
+#define VK_END 0x23
+#define VK_PRIOR 0x21
+#define VK_NEXT 0x22
+#endif
+#endif
+
 
 /* RECOMP_DEV_KEYS=1 (dev launchers only) turns on the developer hotkeys: End / Pause marks, the [ ] corpse detail keys,
  * and in the toolkit F2..F9 / F12. A player build ignores all of them. */
@@ -3403,12 +3420,18 @@ static int cut_buttons_down(void)
     if ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_SPACE) | GetAsyncKeyState(VK_ESCAPE) |
          GetAsyncKeyState(VK_LBUTTON)) & 0x8000)
         return 1;
+#ifndef EA1943_UWP
     if (!tried) {
         tried = 1;
         xi = LoadLibraryA("xinput1_4.dll");
         if (xi)
             get = (DWORD (WINAPI *)(DWORD, CutXiState *))GetProcAddress(xi, "XInputGetState");
     }
+#else
+    /* LoadLibraryA/GetProcAddress nao sao familia APP; no Xbox o pad ja
+     * chega pelo input do runtime/host, sem XInput dinamico. */
+    (void)xi; (void)get; (void)tried;
+#endif
     for (i = 0; get && i < 4; i++)
         if (get(i, &st) == ERROR_SUCCESS && (st.buttons & 0xF030))
             return 1;

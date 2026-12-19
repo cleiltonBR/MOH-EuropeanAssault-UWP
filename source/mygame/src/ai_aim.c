@@ -20,6 +20,25 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <math.h>
+#ifdef EA1943_UWP
+/* Teclas de dev/diagnostico (F9/F10/F11, Insert, [ ]) nao existem no
+ * Xbox: GetAsyncKeyState/GetForegroundWindow nao sao familia APP.
+ * Retornar 0 = tecla nunca pressionada, que e o comportamento real sem
+ * teclado; gameplay e controle nao passam por aqui. */
+#ifndef GetAsyncKeyState
+#define GetAsyncKeyState(vk) (0)
+#define GetForegroundWindow() ((HWND)0)
+#endif
+#define GetWindowThreadProcessId(hwnd, pid) (0)
+#ifndef VK_DELETE
+#define VK_DELETE 0x2E
+#define VK_HOME 0x24
+#define VK_END 0x23
+#define VK_PRIOR 0x21
+#define VK_NEXT 0x22
+#endif
+#endif
+
 
 extern ptrdiff_t g_xbox_mem_offset;
 extern uint32_t game_pc_get(void);

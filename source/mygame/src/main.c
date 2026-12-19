@@ -252,6 +252,9 @@ static int samp_cmp(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+#ifdef EA1943_UWP
+static void samp_dump(void) { }
+#else
 static void samp_dump(void)
 {
     FILE *f = fopen("samples_game.txt", "w");
@@ -377,6 +380,7 @@ static DWORD WINAPI samp_thread(LPVOID arg)
 }
 
 /* Called on the thread that runs the guest, just before it starts. */
+#endif
 static void game_sampler_start(void)
 {
     const char *e = getenv("RECOMP_SAMPLE");
@@ -406,6 +410,10 @@ static void game_sampler_start(void)
 static int s_pin_core = 2, s_pin_on;
 
 /* Pins (on) or releases (off) the calling thread, the game loop. */
+#ifdef EA1943_UWP
+/* CPU sets nao sao familia APP; no Xbox o escalonador do console manda. */
+static void game_pin_set(int on) { (void)on; }
+#else
 static void game_pin_set(int on)
 {
     ULONG len = 0, off, n = 0, ng = 0;
@@ -455,6 +463,7 @@ static void game_pin_set(int on)
     free(mine);
 }
 
+#endif
 /* Hitch watchdog (always on, RECOMP_HITCH=0 disables): the game loop stamps a heartbeat once per frame;
  * a helper thread checks it every 20 ms and, when the loop has been silent for 200 ms or more, freezes the
  * loop's thread for a moment to read where it is (exe offset + guest callers), then resumes it. One
@@ -571,6 +580,9 @@ static void hitch_scan(void)
 static void hitch_scan(void) { /* sem tlhelp32 no container UWP: diagnostico de threads desligado */ }
 #endif
 
+#ifdef EA1943_UWP
+static DWORD WINAPI hitch_thread(LPVOID unused) { (void)unused; return 0; }
+#else
 static DWORD WINAPI hitch_thread(LPVOID unused)
 {
     int stalled = 0, lines = 0;
@@ -623,6 +635,7 @@ static DWORD WINAPI hitch_thread(LPVOID unused)
     return 0;
 }
 
+#endif
 static void hitch_note(void)
 {
     static int started;
