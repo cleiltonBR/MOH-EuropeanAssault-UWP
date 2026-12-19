@@ -3,6 +3,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -218,6 +219,26 @@ std::string Menu::Update(GamepadButtons buttons, GamepadButtons prev) {
     const int optionCount =
         static_cast<int>(m_sections[m_section].options.size());
 
+    // View: oculta/exibe o menu para ver a arte de fundo em tela cheia.
+    // Oculto, qualquer comando traz o menu de volta exatamente onde
+    // estava (selecao e valores intactos; o comando so reexibe).
+    if (pressed(GamepadButtons::View)) {
+        m_hidden = !m_hidden;
+        return "";
+    }
+    if (m_hidden) {
+        const GamepadButtons any =
+            GamepadButtons::A | GamepadButtons::B | GamepadButtons::X |
+            GamepadButtons::Y | GamepadButtons::LeftShoulder |
+            GamepadButtons::RightShoulder | GamepadButtons::DPadUp |
+            GamepadButtons::DPadDown | GamepadButtons::DPadLeft |
+            GamepadButtons::DPadRight;
+        if ((buttons & any) != GamepadButtons::None &&
+            (prev & any) == GamepadButtons::None)
+            m_hidden = false;
+        return "";
+    }
+
     if (pressed(GamepadButtons::LeftShoulder) ||
         pressed(GamepadButtons::RightShoulder)) {
         const int dir = pressed(GamepadButtons::RightShoulder) ? 1 : -1;
@@ -311,23 +332,45 @@ void Menu::Draw(float width, float height) {
     auto Y = [&](float v) { return v * sy; };
     auto F = [&](float v) { return v * s; };
 
+    // fade suave ao ocultar/exibir (View): alpha caminha p/ 0 ou 1
+    const long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float dt = m_lastDrawMs
+        ? std::min(0.1f, static_cast<float>(nowMs - m_lastDrawMs) / 1000.0f)
+        : 0.016f;
+    m_lastDrawMs = nowMs;
+    const float target = m_hidden ? 0.0f : 1.0f;
+    m_alpha += std::clamp(target - m_alpha, -3.0f * dt, 3.0f * dt);
+
     m_ctx->BeginDraw();
     m_ctx->Clear(kDark);
     if (m_background) {
+        // oculto: arte em tela cheia, opacidade total, sem veu
         m_ctx->DrawBitmap(m_background.get(),
-                          D2D1::RectF(0, 0, width, height), 0.85f,
+                          D2D1::RectF(0, 0, width, height),
+                          0.85f + 0.15f * (1.0f - m_alpha),
                           D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+    if (m_alpha <= 0.01f) {  // tela limpa: so a arte
+        m_ctx->EndDraw();
+        return;
     }
     // véu escuro + moldura verde sutil, como na prévia
     {
         com_ptr<ID2D1SolidColorBrush> veil, frame;
-        m_ctx->CreateSolidColorBrush(C(0, 0, 0, 0.45f), veil.put());
+        m_ctx->CreateSolidColorBrush(C(0, 0, 0, 0.45f * m_alpha), veil.put());
         m_ctx->FillRectangle(D2D1::RectF(0, 0, width, height), veil.get());
-        m_ctx->CreateSolidColorBrush(C(kGreen.r, kGreen.g, kGreen.b, 0.5f), frame.put());
+        m_ctx->CreateSolidColorBrush(
+            C(kGreen.r, kGreen.g, kGreen.b, 0.5f * m_alpha), frame.put());
         m_ctx->DrawRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(X(14), Y(14), width - X(14), height - Y(14)), 18, 18),
             frame.get(), 2.0f);
     }
+    // paineis/textos numa camada com a opacidade do fade
+    m_ctx->PushLayer(D2D1::LayerParameters(
+        D2D1::RectF(0, 0, width, height), nullptr,
+        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(),
+        m_alpha), nullptr);
 
     // título metálico + estrela de medalha
     Text(L"★", X(60), Y(28), X(340), Y(54), F(44), kGoldLight, true, true);
@@ -457,11 +500,22 @@ void Menu::Draw(float width, float height) {
     hint(330, L"B", C(0.85f, 0.25f, 0.20f), L"Voltar");
     hint(560, L"X", C(0.25f, 0.55f, 0.95f), L"Restaurar Padrões");
     hint(920, L"Y", C(0.95f, 0.80f, 0.20f), L"Ajuda");
+    {
+        com_ptr<ID2D1SolidColorBrush> pill;
+        m_ctx->CreateSolidColorBrush(C(0.55f, 0.55f, 0.55f), pill.put());
+        m_ctx->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(X(1150), footY + Y(6), X(1234), footY + Y(40)), 17, 17),
+            pill.get());
+        Text(L"View", X(1150), footY, X(84), Y(44), F(22),
+             C(0.05f, 0.05f, 0.05f), true, true);
+        Text(L"Ocultar Menu", X(1246), footY, X(240), Y(44), F(26), kText);
+    }
     if (!m_status.empty())
-        Text(m_status, X(1150), footY, X(420), Y(44), F(24), kGoldLight);
+        Text(m_status, X(1150), footY - Y(48), X(420), Y(44), F(24), kGoldLight);
     Text(L"EUROPEAN ASSAULT 1943  ★", width - X(430), footY, X(380), Y(44),
          F(22), kMuted, false, true);
 
+    m_ctx->PopLayer();
     m_ctx->EndDraw();
 }
 

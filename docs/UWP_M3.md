@@ -243,3 +243,14 @@ CMake UWP do runtime) + gate anti-mojibake no build-game: após o
 link, o build falha se "Gráficos/OPÇÕES/Áudio/Resolução/Padrões" em
 UTF-16LE não estiverem no exe ou se a forma quebrada estiver.
 Versão sobe sozinha pelo número da run (próxima: 0.2.10.0).
+
+Pedido adicional do Cleilton no mesmo pacote: **ocultar/exibir o menu**
+para ver a imagem de fundo. Botão **View** alterna: oculta todos os
+painéis (fade suave de ~0,33 s via camada D2D com opacidade; véu e
+moldura acompanham, arte vai a opacidade total em tela cheia, tela
+limpa sem nenhuma dica). Apertar View de novo — ou qualquer comando
+de navegação/ação — traz o menu de volta exatamente onde estava,
+sem perder seleção nem valores (o comando que reexibe não executa
+ação). Dica discreta no rodapé no mesmo estilo: pílula "View —
+Ocultar Menu", que some junto com o menu. Menu aprovado intacto
+quando visível; é modo temporário.

@@ -81,6 +81,9 @@ private:
     bool m_inOptions = true;
     std::wstring m_localFolder;
     std::wstring m_status;
+    bool m_hidden = false;      // View oculta o menu p/ ver a arte de fundo
+    float m_alpha = 1.0f;       // fade suave do menu (1 = visivel)
+    long long m_lastDrawMs = 0;
 };
 
 } // namespace ea1943
