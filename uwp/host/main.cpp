@@ -74,6 +74,9 @@ using namespace Windows::UI::Core;
 #ifdef EA1943_FULL_GAME
 extern "C" int ea1943_game_main(const char* game_dir, const char* save_dir);
 extern "C" const uint32_t* xbox_FramebufferUwpFrame(uint32_t* w, uint32_t* h, long* seq);
+// Offset host->guest da janela de memoria (run #25: C2598 --
+// linkage specification so em escopo global, nao dentro da funcao).
+extern "C" long long ea1943_guest_mem_offset(void);
 #endif
 
 namespace {
@@ -253,7 +256,6 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
 #ifdef EA1943_FULL_GAME
         // VA guest correspondente, se o endereco cai na janela guest:
         // separa "guest sem traducao de base" de "host invalido".
-        extern "C" long long ea1943_guest_mem_offset(void);
         const long long off = ea1943_guest_mem_offset();
         if (off != 0) {
             const long long gva =
