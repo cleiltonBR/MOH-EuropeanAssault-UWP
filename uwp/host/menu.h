@@ -53,6 +53,9 @@ public:
     double Get(const std::string& key, double fallback) const;
     std::wstring StatusLine() const { return m_status; }
     void SetStatus(const std::wstring& s) { m_status = s; }
+    // Painel de mensagem/erro sobre o menu (PT-BR); A ou B fecha.
+    void ShowMessage(const std::wstring& title,
+                     const std::vector<std::wstring>& lines);
 
 private:
     void BuildSections();
@@ -84,6 +87,8 @@ private:
     bool m_hidden = false;      // View oculta o menu p/ ver a arte de fundo
     float m_alpha = 1.0f;       // fade suave do menu (1 = visivel)
     long long m_lastDrawMs = 0;
+    std::wstring m_msgTitle;
+    std::vector<std::wstring> m_msgLines;
 };
 
 } // namespace ea1943

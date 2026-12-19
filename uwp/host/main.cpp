@@ -35,6 +35,9 @@
 #include <dxgi1_2.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <exception>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -60,6 +63,116 @@ extern "C" const uint32_t* xbox_FramebufferUwpFrame(uint32_t* w, uint32_t* h, lo
 
 namespace {
 
+// --- captura de falhas (o app nao fecha mais em silencio) ---
+// ultimo-erro.txt no app data: codigo/endereco/modulo da excecao nao
+// tratada ou do terminate; lido na proxima abertura e exibido em
+// Armazenamento > Ver Ultimo Erro / Log. stdout/stderr do runtime e
+// do jogo vao para jogo-saida.log (antes se perdiam no UWP).
+std::wstring g_localFolder;
+std::atomic<bool> g_gameThreadDone{false};
+std::atomic<int> g_gameThreadCode{0};
+std::atomic<bool> g_gameStarted{false};
+
+void WriteLastError(const std::string& text)
+{
+    if (g_localFolder.empty())
+        return;
+    std::ofstream f(g_localFolder + L"\\ultimo-erro.txt",
+                    std::ios::trunc);
+    if (f)
+        f << text << "\n";
+    std::ofstream log(g_localFolder + L"\\moh-uwp-diagnostic.log",
+                      std::ios::app);
+    if (log)
+        log << "[FALHA] " << text << "\n";
+}
+
+std::string ModuleOf(void* addr)
+{
+    HMODULE mod = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(addr), &mod) && mod)
+    {
+        wchar_t path[MAX_PATH]{};
+        if (GetModuleFileNameW(mod, path, MAX_PATH))
+        {
+            char buf[MAX_PATH * 2]{};
+            WideCharToMultiByte(CP_UTF8, 0, path, -1, buf, sizeof(buf),
+                                nullptr, nullptr);
+            return buf;
+        }
+    }
+    return "(módulo desconhecido)";
+}
+
+LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
+{
+    char buf[1024]{};
+    const DWORD code = info && info->ExceptionRecord
+                           ? info->ExceptionRecord->ExceptionCode : 0;
+    void* addr = info && info->ExceptionRecord
+                     ? info->ExceptionRecord->ExceptionAddress : nullptr;
+    std::snprintf(buf, sizeof(buf),
+                  "Exceção não tratada: código 0x%08lX em 0x%p (%s). "
+                  "O jogo fechou; esta falha ficou registrada.",
+                  code, addr, ModuleOf(addr).c_str());
+    WriteLastError(buf);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+void TerminateHandler()
+{
+    WriteLastError("std::terminate: o jogo abortou (excecao C++ nao "
+                   "tratada ou abort). Esta falha ficou registrada.");
+    std::abort();
+}
+
+void InstallCrashCapture(const std::wstring& localFolder)
+{
+    g_localFolder = localFolder;
+    SetUnhandledExceptionFilter(UnhandledFilter);
+    std::atexit([] {
+        if (g_gameStarted.load())
+            WriteLastError("O processo saiu via exit() com o jogo em "
+                           "execucao (saida limpa indevida do runtime/"
+                           "jogo). Ultimas linhas em jogo-saida.log.");
+    });
+    std::set_terminate(TerminateHandler);
+    // Saida do runtime/jogo (printf/fprintf) para arquivo no app data.
+    const std::wstring out = localFolder + L"\\jogo-saida.log";
+    FILE* f = nullptr;
+    if (_wfreopen_s(&f, out.c_str(), L"a", stdout) == 0 && f)
+        setvbuf(stdout, nullptr, _IONBF, 0);
+    if (_wfreopen_s(&f, out.c_str(), L"a", stderr) == 0 && f)
+        setvbuf(stderr, nullptr, _IONBF, 0);
+}
+
+std::vector<std::wstring> TailLines(const std::wstring& path, size_t maxLines)
+{
+    std::vector<std::wstring> lines;
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return lines;
+    std::string all((std::istreambuf_iterator<char>(in)),
+                    std::istreambuf_iterator<char>());
+    if (all.size() > 65536)
+        all.erase(0, all.size() - 65536);
+    std::string cur;
+    for (char c : all)
+    {
+        if (c == '\n') { lines.push_back(winrt::to_hstring(cur).c_str()); cur.clear(); }
+        else if (c != '\r') cur += c;
+    }
+    if (!cur.empty())
+        lines.push_back(winrt::to_hstring(cur).c_str());
+    if (lines.size() > maxLines)
+        lines.erase(lines.begin(), lines.end() - maxLines);
+    for (auto& l : lines)
+        if (l.size() > 110) l = l.substr(0, 110) + L"…";
+    return lines;
+}
+
 std::string Timestamp()
 {
     const auto now = std::chrono::system_clock::now();
@@ -77,8 +190,12 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView>
 
     void Initialize(CoreApplicationView const& applicationView)
     {
+        try {
+            InstallCrashCapture(
+                ApplicationData::Current().LocalFolder().Path().c_str());
+        } catch (...) {}
         OpenLog();
-        Log("Initialize: host UWP de diagnostico (marco 1, sem codigo do jogo)");
+        Log("Initialize: host UWP de diagnostico (marco 1, sem código do jogo)");
         applicationView.Activated({ this, &App::OnActivated });
         CoreApplication::Suspending({ this, &App::OnSuspending });
         CoreApplication::Resuming({ this, &App::OnResuming });
@@ -449,6 +566,28 @@ private:
             RunImport(false);
         } else if (action == "iso") {
             RunImport(true);
+        } else if (action == "log") {
+            ShowLastErrorLog();
+        }
+        if (m_gameRunning && g_gameThreadDone.load()) {
+            m_gameRunning = false;
+            m_paused = false;
+            OnBackToMenu();
+            const int code = g_gameThreadCode.load();
+            Log("Jogo terminou, codigo=" + std::to_string(code));
+            std::vector<std::wstring> lines = {
+                code == 0
+                    ? L"O jogo terminou e voltou ao menu."
+                    : L"O jogo não conseguiu iniciar/continuar (código " +
+                          std::to_wstring(code) + L").",
+                L"Últimas linhas do registro do jogo:",
+                L"",
+            };
+            auto tail = TailLines(g_localFolder + L"\\jogo-saida.log", 12);
+            if (tail.empty())
+                lines.push_back(L"(sem saída registrada)");
+            lines.insert(lines.end(), tail.begin(), tail.end());
+            m_menu.ShowMessage(L"O jogo terminou", lines);
         }
         const float clear[4] = { 0.02f, 0.02f, 0.02f, 1.0f };
         m_context->ClearRenderTargetView(m_rtv.get(), clear);
@@ -501,13 +640,37 @@ private:
         }
     }
 
+    void ShowLastErrorLog()
+    {
+        std::vector<std::wstring> lines;
+        auto err = TailLines(g_localFolder + L"\\ultimo-erro.txt", 4);
+        if (err.empty())
+            lines.push_back(L"Nenhuma falha registrada até agora.");
+        else {
+            lines.push_back(L"Última falha:");
+            lines.insert(lines.end(), err.begin(), err.end());
+        }
+        lines.push_back(L"");
+        lines.push_back(L"Registro do jogo (ultimas linhas):");
+        auto tail = TailLines(g_localFolder + L"\\jogo-saida.log", 12);
+        if (tail.empty())
+            lines.push_back(L"(jogo ainda não foi iniciado)");
+        lines.insert(lines.end(), tail.begin(), tail.end());
+        m_menu.ShowMessage(L"Último erro / log", lines);
+    }
+
     void StartGame()
     {
         if (m_gameRunning)
             return;
-        if (!ea1943::game_import::GameDataReady()) {
-            m_menu.SetStatus(L"Importe o jogo primeiro (pasta ou ISO).");
-            Log("Jogar recusado: dados do jogo ainda nao importados");
+        const std::wstring problem =
+            ea1943::game_import::GameDataProblem();
+        if (!problem.empty()) {
+            m_menu.ShowMessage(L"Não dá para iniciar ainda",
+                               {problem, L"",
+                                L"Depois de importar, volte aqui e "
+                                L"escolha Iniciar o Jogo."});
+            Log("Jogar recusado: " + winrt::to_string(problem));
             return;
         }
 #ifdef EA1943_FULL_GAME
@@ -515,10 +678,34 @@ private:
         m_gameRunning = true;
         m_paused = false;
         const std::string gameDir = winrt::to_string(ea1943::game_import::GameDir());
-        const std::string saveDir = winrt::to_string(ea1943::game_import::SaveDir());
+        std::string saveDir;
+        try {
+            saveDir = winrt::to_string(ea1943::game_import::SaveDir());
+        } catch (...) {
+            m_gameRunning = false;
+            OnBackToMenu();
+            m_menu.ShowMessage(
+                L"Não dá para iniciar ainda",
+                {L"Não foi possível criar a pasta de salvamentos nos "
+                 L"dados do app. Verifique o espaço livre do console "
+                 L"e tente de novo."});
+            Log("Jogar recusado: SaveDir falhou");
+            return;
+        }
         Log("Iniciando jogo: " + gameDir);
+        g_gameStarted.store(true);
+        g_gameThreadDone.store(false);
+        g_gameThreadCode.store(0);
         std::thread([gameDir, saveDir] {
-            ea1943_game_main(gameDir.c_str(), saveDir.c_str());
+            int code = -1;
+            try {
+                code = ea1943_game_main(gameDir.c_str(), saveDir.c_str());
+            } catch (...) {
+                WriteLastError("Exceção C++ na thread do jogo.");
+                code = -2;
+            }
+            g_gameThreadCode.store(code);
+            g_gameThreadDone.store(true);
         }).detach();
 #else
         m_menu.SetStatus(L"Esta versao e so o menu; o jogo entra no pacote completo.");

@@ -982,6 +982,38 @@ bool GameDataReady()
     return std::memcmp(signature, "XBEH", 4) == 0;
 }
 
+std::wstring GameDataProblem()
+{
+    const std::filesystem::path gameDir(GameDir());
+    std::error_code ec;
+    if (!std::filesystem::is_directory(gameDir, ec))
+        return L"O jogo ainda não foi importado. Em Armazenamento, "
+               L"selecione a pasta do jogo (default.xbe + DATA) ou o "
+               L"arquivo ISO da sua cópia.";
+    const auto xbePath = gameDir / L"default.xbe";
+    if (!std::filesystem::is_regular_file(xbePath, ec))
+        return L"Falta o arquivo default.xbe nos dados importados. "
+               L"Importe o jogo de novo (pasta ou ISO).";
+    const auto xbeSize = std::filesystem::file_size(xbePath, ec);
+    if (ec || xbeSize < 4096)
+        return L"O default.xbe importado está incompleto (pequeno "
+               L"demais). Importe o jogo de novo (pasta ou ISO).";
+    std::ifstream xbe(xbePath, std::ios::binary);
+    char signature[4]{};
+    if (!xbe.read(signature, sizeof(signature)) ||
+        std::memcmp(signature, "XBEH", 4) != 0)
+        return L"O default.xbe importado não é de um jogo do Xbox "
+               L"clássico (sem assinatura XBEH). Importe a cópia certa.";
+    const auto dataDir = gameDir / L"DATA";
+    if (!std::filesystem::is_directory(dataDir, ec))
+        return L"Falta a pasta DATA nos dados importados. Importe o "
+               L"jogo de novo (pasta com default.xbe + DATA, ou ISO).";
+    if (std::filesystem::is_empty(dataDir, ec) || ec)
+        return L"A pasta DATA importada está vazia; a cópia está "
+               L"incompleta. Importe o jogo de novo.";
+    return L"";
+}
+
 std::wstring GameDir()
 {
     return LocalFolderPath() + L"\\" + kGameFolderName;

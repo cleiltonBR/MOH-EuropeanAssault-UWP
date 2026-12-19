@@ -99,6 +99,7 @@ void Menu::BuildSections() {
             Action(L"Iniciar o Jogo", L"Começar a partida", "storage.jogar"),
             Toggle(L"Salvamento Automático", L"Salvar progresso automaticamente", "storage.autosave", 1),
             Action(L"Ver Espaço Utilizado", L"Dados do jogo, saves e configurações", "storage.espaco"),
+            Action(L"Ver Último Erro / Log", L"Última falha e registro do jogo", "storage.log"),
         }},
     };
 }
@@ -222,6 +223,11 @@ std::string Menu::Update(GamepadButtons buttons, GamepadButtons prev) {
     // View: oculta/exibe o menu para ver a arte de fundo em tela cheia.
     // Oculto, qualquer comando traz o menu de volta exatamente onde
     // estava (selecao e valores intactos; o comando so reexibe).
+    if (!m_msgLines.empty()) {  // painel de erro/log aberto
+        if (pressed(GamepadButtons::A) || pressed(GamepadButtons::B))
+            m_msgLines.clear();
+        return "";
+    }
     if (pressed(GamepadButtons::View)) {
         m_hidden = !m_hidden;
         return "";
@@ -275,6 +281,7 @@ std::string Menu::Update(GamepadButtons buttons, GamepadButtons prev) {
                 if (o.key == "storage.jogar") return "jogar";
                 if (o.key == "storage.pasta") return "armazenamento";
                 if (o.key == "storage.iso") return "iso";
+                if (o.key == "storage.log") return "log";
                 m_status = o.label;
             }
         }
@@ -515,8 +522,32 @@ void Menu::Draw(float width, float height) {
     Text(L"EUROPEAN ASSAULT 1943  ★", width - X(430), footY, X(380), Y(44),
          F(22), kMuted, false, true);
 
+    if (!m_msgLines.empty()) {
+        const float pw = X(1240), px = (width - pw) / 2;
+        const float lh = Y(34);
+        const float ph = Y(150) + lh * static_cast<float>(m_msgLines.size());
+        const float py = std::max(Y(40), (height - ph) / 2);
+        Panel(px, py, pw, ph, 0.94f);
+        Text(L"★ " + m_msgTitle, px + X(40), py + Y(18), pw - X(80), Y(52),
+             F(36), kGoldLight, true);
+        float ly = py + Y(86);
+        for (const auto& line : m_msgLines) {
+            Text(line, px + X(40), ly, pw - X(80), lh, F(24), kText);
+            ly += lh;
+        }
+        Text(L"A / B — Fechar", px + X(40), py + ph - Y(52), pw - X(80),
+             Y(40), F(24), kMuted);
+    }
+
     m_ctx->PopLayer();
     m_ctx->EndDraw();
+}
+
+void Menu::ShowMessage(const std::wstring& title,
+                       const std::vector<std::wstring>& lines) {
+    m_hidden = false;
+    m_msgTitle = title;
+    m_msgLines = lines;
 }
 
 } // namespace ea1943

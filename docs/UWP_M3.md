@@ -254,3 +254,40 @@ sem perder seleção nem valores (o comando que reexibe não executa
 ação). Dica discreta no rodapé no mesmo estilo: pílula "View —
 Ocultar Menu", que some junto com o menu. Menu aprovado intacto
 quando visível; é modo temporário.
+
+## Jogo fecha ao iniciar (relato 2026-12-19) — instrumentação
+
+Cleilton importou a **pasta** do jogo (100%, "pronto para iniciar") e
+ao apertar Iniciar o app fechou na hora, voltando à tela inicial do
+Xbox, sem logos. Importação provada; início do jogo não.
+
+Auditoria do caminho (sem chute — causa ainda não provada):
+- Se `ea1943_game_main` apenas retornasse erro (ex.: XBE não abre),
+  a thread terminava e o app ficava no menu — mas o retorno era
+  ignorado, então nem isso aparecia. Fechar o app inteiro é crash
+  (exceção não tratada) ou saída do processo: o guest/runtime tem
+  caminhos de `ExitProcess` (HalReturnToFirmware quando o título
+  desiste no boot, presenter D3D) e `exit()`.
+- No UWP o VEH de diagnóstico do desktop estava desligado e
+  stdout/stderr do runtime/jogo não iam para lugar nenhum: qualquer
+  falha era silenciosa por construção. Isso é defeito nosso,
+  corrigido agora.
+
+Correção/instrumentação entregue:
+- Host: `SetUnhandledExceptionFilter` + `std::set_terminate` +
+  `atexit` gravam código/endereço/módulo (ou saída limpa indevida)
+  em `ultimo-erro.txt` no app data antes de sair.
+- stdout/stderr redirecionados para `jogo-saida.log` (sem buffer no
+  UWP, inclusive no boot do jogo): os estágios `[BOOT-UWP]`, XBE
+  carregado, memória, kernel e "Starting game..." ficam registrados
+  até a última linha antes da falha.
+- Retorno da thread do jogo tratado: volta ao menu com painel
+  "O jogo terminou" + últimas linhas do log, em vez de silêncio.
+- Pré-condições com motivo na tela (`GameDataProblem`): não
+  importado, default.xbe ausente/incompleto/sem XBEH, DATA
+  ausente/vazia, pasta de saves impossível — painel PT-BR, sem crash.
+- Menu Armazenamento: novo item **Ver Último Erro / Log** mostra a
+  última falha + últimas linhas do registro na TV (A/B fecha).
+
+Próximo teste dele decide a causa: iniciar de novo; se fechar,
+reabrir e abrir Armazenamento > Ver Último Erro / Log e fotografar.

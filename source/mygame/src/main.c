@@ -1089,7 +1089,13 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      * real-time scanning that ran at ~12 KB/s, and an F9 frame capture (a few
      * MB of [FTRACE]) froze the game for minutes. The window's close path
      * and the crash handler flush before they end the process. */
+#ifdef EA1943_UWP
+    /* No Xbox stderr vai para jogo-saida.log: sem buffer, para a
+     * ultima linha antes de um crash nao se perder. */
+    setvbuf(stderr, NULL, _IONBF, 0);
+#else
     setvbuf(stderr, NULL, _IOFBF, 1u << 20);
+#endif
     CloseHandle(CreateThread(NULL, 0, stderr_flush_thread, NULL, 0, NULL));
 
     /* This title builds KEVENTs itself (no KeInitializeEvent); without host
@@ -1410,6 +1416,8 @@ static void migrate_saves_from_appdata(const WCHAR *root)
 /* Entrada do host UWP (thread do jogo): caminhos UTF-8 do app data. */
 int ea1943_game_main(const char *game_dir, const char *save_dir)
 {
+    fprintf(stderr, "[BOOT-UWP] ea1943_game_main game_dir=%s save_dir=%s\n",
+            game_dir ? game_dir : "(null)", save_dir ? save_dir : "(null)");
     if (game_dir && *game_dir) {
         strncpy(g_ea1943_game_dir, game_dir, sizeof(g_ea1943_game_dir) - 1);
         snprintf(g_ea1943_xbe_path, sizeof(g_ea1943_xbe_path),

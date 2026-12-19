@@ -84,6 +84,12 @@ winrt::Windows::Foundation::IAsyncOperation<bool> ImportIso(
 // do menu se "Jogar" está liberado ou se é preciso importar antes.
 bool GameDataReady();
 
+// Motivo em PT-BR de o jogo nao poder iniciar (pasta ausente,
+// default.xbe ausente/pequeno/sem XBEH, DATA ausente/vazia), ou
+// string vazia se estiver tudo pronto. Para mostrar na tela em vez
+// de fechar/recusar em silencio.
+std::wstring GameDataProblem();
+
 // Caminho absoluto de LocalFolder\game (não cria a pasta: quem cria é
 // a importação; se ela ainda não existe, GameDataReady() é false).
 std::wstring GameDir();
