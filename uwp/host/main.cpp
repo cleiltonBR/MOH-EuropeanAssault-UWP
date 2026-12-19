@@ -42,6 +42,7 @@
 #include <d3d11_1.h>
 #include "menu.h"
 #include "game_import.h"
+#include "log_parse.h"
 #include <thread>
 #include <dxgi1_2.h>
 
@@ -214,7 +215,7 @@ int ScanStackReturns(uintptr_t rsp, uintptr_t base, uintptr_t* out,
 
 LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
 {
-    char buf[2048]{};
+    char buf[4096]{};
     const DWORD code = info && info->ExceptionRecord
                            ? info->ExceptionRecord->ExceptionCode : 0;
     void* addr = info && info->ExceptionRecord
@@ -225,6 +226,9 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
     // RIP como offset no exe e enderecos de retorno da pilha como
     // offsets. Varredura simples da pilha: valores que apontam para
     // dentro do exe, sem unwinding (seguro mesmo com pilha danificada).
+    // Linhas curtas separadas (foto 0.2.24.0: uma linha longa com
+    // caminho completo + pilha cortava a direita e o TailLines
+    // truncava em 240 -- a pilha nunca aparecia inteira na foto).
     std::string detail;
     if (info && info->ExceptionRecord &&
         code == EXCEPTION_ACCESS_VIOLATION &&
@@ -232,14 +236,43 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
     {
         const ULONG_PTR kind = info->ExceptionRecord->ExceptionInformation[0];
         const ULONG_PTR fault = info->ExceptionRecord->ExceptionInformation[1];
-        char d[160]{};
-        std::snprintf(d, sizeof(d), " Acesso: %s em 0x%llX.",
+        char d[200]{};
+        // Bytes do endereco como texto: 0x7666445C = "\\dfv" -- endereco
+        // montado de texto/caminho, nao ponteiro guest valido.
+        char ascii[8] = "....";
+        for (int i = 0; i < 4; ++i) {
+            const unsigned char c =
+                static_cast<unsigned char>((fault >> (8 * i)) & 0xFF);
+            ascii[i] = (c >= 0x20 && c < 0x7F) ? static_cast<char>(c) : '.';
+        }
+        std::snprintf(d, sizeof(d), "\nAcesso: %s em 0x%llX (bytes \"%s\").",
                       kind == 0 ? "leitura" : kind == 1 ? "escrita"
                       : kind == 8 ? "execucao (DEP)" : "desconhecido",
-                      static_cast<unsigned long long>(fault));
+                      static_cast<unsigned long long>(fault), ascii);
         detail += d;
+#ifdef EA1943_FULL_GAME
+        // VA guest correspondente, se o endereco cai na janela guest:
+        // separa "guest sem traducao de base" de "host invalido".
+        extern "C" long long ea1943_guest_mem_offset(void);
+        const long long off = ea1943_guest_mem_offset();
+        if (off != 0) {
+            const long long gva =
+                static_cast<long long>(fault) - off;
+            char g[128]{};
+            if (gva >= 0 && gva < 0x100000000LL)
+                std::snprintf(g, sizeof(g),
+                              "\nVA guest do endereco: 0x%llX.",
+                              static_cast<unsigned long long>(gva));
+            else
+                std::snprintf(g, sizeof(g),
+                              "\nEndereco fora da janela guest "
+                              "(offset 0x%llX).",
+                              static_cast<unsigned long long>(off));
+            detail += g;
+        }
+#endif
     }
-    detail += " RIP exe" + ModuleOffset(addr) + ".";
+    detail += "\nRIP exe" + ModuleOffset(addr) + ".";
     if (info && info->ContextRecord)
     {
         HMODULE exe = GetModuleHandleW(nullptr);
@@ -248,21 +281,23 @@ LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
         const int found = ScanStackReturns(
             static_cast<uintptr_t>(info->ContextRecord->Rsp), base,
             offsets, 8);
-        std::string frames;
         for (int i = 0; i < found; ++i)
         {
-            char f[48]{};
-            std::snprintf(f, sizeof(f), " exe+0x%llX",
+            char f[64]{};
+            std::snprintf(f, sizeof(f), "\nPilha[%d]: exe+0x%llX", i,
                           static_cast<unsigned long long>(offsets[i]));
-            frames += f;
+            detail += f;
         }
-        if (found)
-            detail += " Pilha (retornos):" + frames + ".";
     }
+    // So o nome do modulo, nao o caminho inteiro (cortava a foto).
+    std::string mod = ModuleOf(addr);
+    const size_t bs = mod.rfind('\\');
+    if (bs != std::string::npos)
+        mod = mod.substr(bs + 1);
     std::snprintf(buf, sizeof(buf),
-                  "Exceção não tratada: código 0x%08lX em 0x%p (%s).%s "
+                  "Exceção não tratada: código 0x%08lX (%s).%s\n"
                   "O jogo fechou; esta falha ficou registrada.",
-                  code, addr, ModuleOf(addr).c_str(), detail.c_str());
+                  code, mod.c_str(), detail.c_str());
     WriteLastError(buf);
     // Anel das ultimas 200 chamadas kernel (runtime) no log de etapas:
     // nomeia a chamada/thread onde o processo morreu.
@@ -890,14 +925,22 @@ private:
         // Resumo do erro em portugues simples na PRIMEIRA tela (pedido
         // do Cleilton: uma foto basta, sem procurar nem rolar). Detalhes
         // tecnicos completos so atras da rolagem.
-        auto err = TailLines(g_localFolder + L"\\ultimo-erro.txt", 4);
-        auto stages = TailLines(g_localFolder + L"\\inicio-jogo.log", 40);
+        auto err = TailLines(g_localFolder + L"\\ultimo-erro.txt", 16);
+        auto stagesAll = TailLines(g_localFolder + L"\\inicio-jogo.log", 600);
+        auto stages = stagesAll.size() > 40
+            ? std::vector<std::wstring>(stagesAll.end() - 40, stagesAll.end())
+            : stagesAll;
         std::vector<std::wstring> pinned;
         if (err.empty()) {
             pinned.push_back(L"Resumo: nenhuma falha registrada até agora.");
             pinned.push_back(L"O jogo ainda não fechou por erro neste app.");
         } else {
-            const std::wstring& raw = err.back();
+            // Erro agora e multilinha (Acesso/RIP/Pilha em linhas
+            // curtas): a linha do codigo e a que contem 0xC..., nao
+            // a ultima.
+            std::wstring raw = err.back();
+            for (const auto& l : err)
+                if (l.find(L"0xC") != std::wstring::npos) { raw = l; break; }
             std::wstring meaning = L"falha interna do jogo/runtime";
             std::wstring code;
             const size_t cp = raw.find(L"0xC");
@@ -923,11 +966,11 @@ private:
                               L"pelo sistema (fastfail)";
             }
             std::wstring module;
-            const size_t bs = raw.rfind(L'\\');
+            const size_t lp = raw.rfind(L'(');
             const size_t rp = raw.rfind(L')');
-            if (bs != std::wstring::npos && rp != std::wstring::npos &&
-                rp > bs + 1)
-                module = raw.substr(bs + 1, rp - bs - 1);
+            if (lp != std::wstring::npos && rp != std::wstring::npos &&
+                rp > lp + 1)
+                module = raw.substr(lp + 1, rp - lp - 1);
             pinned.push_back(L"O QUE ACONTECEU: o jogo fechou por " +
                              meaning + L".");
             if (!code.empty())
@@ -937,26 +980,11 @@ private:
             else
                 pinned.push_back(raw);
         }
-        // ONDE PAROU = ultima etapa do JOGO antes da falha. Defeito
-        // 0.2.22.0: pegava stages.back(), que era linha do host da
-        // abertura seguinte ("controle detectado", timestamp depois
-        // do crash). Agora: procura a ultima linha FALHA e volta ate
-        // a etapa anterior que nao seja do host pos-crash.
-        std::wstring where;
-        for (size_t i = stages.size(); i-- > 0;) {
-            if (stages[i].find(L"FALHA:") != std::wstring::npos) {
-                for (size_t j = i; j-- > 0;) {
-                    if (stages[j].find(L"] host:") == std::wstring::npos &&
-                        stages[j].find(L"FALHA:") == std::wstring::npos) {
-                        where = stages[j];
-                        break;
-                    }
-                }
-                break;
-            }
-        }
-        if (where.empty() && !stages.empty())
-            where = stages.back();
+        // ONDE PAROU via log_parse.h (testado em
+        // tools/test_log_parse.cpp com os casos das fotos): janela de
+        // 600 linhas porque o dump do anel (200) vem depois da FALHA
+        // e empurrava a FALHA para fora das 40 antigas (0.2.24.0).
+        const std::wstring where = ea1943::WhereStopped(stagesAll);
         if (!where.empty()) {
             pinned.push_back(L"ONDE PAROU: " + where);
         } else {

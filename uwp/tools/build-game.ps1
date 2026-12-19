@@ -174,8 +174,12 @@ if ($objs.Count -lt ($cppSources.Count + $cSources.Count)) {
     throw "objetos gerados ($($objs.Count)) menos que fontes ($($cppSources.Count + $cSources.Count))"
 }
 $linkRsp = Join-Path $work "link.rsp"
+# /MAP: mapa de simbolos publicado no artefato (privado) para mapear
+# RIP/pilha do resumo do erro (exe+0x...) ate a funcao -- log
+# 0.2.24.0 caiu em exe+0x9C9E9A sem mapa para nomear.
+$mapFile = Join-Path $artifacts "MOHEuropeanAssaultUWP.map"
 Write-Rsp $linkRsp (@("/nologo", "/APPCONTAINER", "/SUBSYSTEM:WINDOWS",
-    "/LARGEADDRESSAWARE", "/OUT:`"$exe`"") + $objs +
+    "/LARGEADDRESSAWARE", "/MAP:`"$mapFile`"", "/OUT:`"$exe`"") + $objs +
     @($libs | ForEach-Object { "`"$($_.FullName)`"" }) +
     @("windowsapp.lib", "d3d11.lib", "dxgi.lib", "dxguid.lib", "d2d1.lib",
       "dwrite.lib", "windowscodecs.lib", "xaudio2_8.lib", "mfplat.lib",
@@ -245,6 +249,7 @@ Versao: $Version
 Arquitetura: x64
 Tamanho: $size bytes
 SHA-256: $hash
+Mapa de simbolos: MOHEuropeanAssaultUWP.map (mapeia exe+0x... do log)
 Conteudo: European Assault 1943 COMPLETO (menu + runtime + jogo recompilado).
 Hand edits: $(if ($SkipHandEdits) { "pulados nesta prova (gen fresco, comportamento original)" } else { "reaplicados" })
 Dados do jogo: importados pelo usuario no app (pasta default.xbe+DATA ou ISO).

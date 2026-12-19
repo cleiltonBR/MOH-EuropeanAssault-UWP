@@ -556,7 +556,7 @@ void Menu::Draw(float width, float height) {
         const float pw = X(1560), px = (width - pw) / 2;
         const float ph = Y(940), py = (height - ph) / 2;
         const float lh = Y(30);
-        const size_t kWrap = 92;  // caracteres por trecho na fonte 21
+        const size_t kWrap = 76;  // foto 0.2.24.0: 92 cortava a direita na TV
         std::vector<std::wstring> wrapped;
         for (const auto& line : m_msgLines) {
             if (line.size() <= kWrap) { wrapped.push_back(line); continue; }

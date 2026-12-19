@@ -617,3 +617,25 @@ Run privada #23 falhou na compilacao do host: main.cpp error C2712
 (__try em funcao com objetos C++ que exigem unwinding). Varredura
 de pilha movida para ScanStackReturns, funcao separada sem objetos
 com destrutor; comportamento identico.
+
+Log Xbox 0.2.24.0 (foto 2026-12-19): violacao de acesso, ESCRITA em
+0x7666445C (bytes "\dfv" -- endereco montado de texto/caminho ou VA
+guest sem traducao de base), RIP exe+0x9C9E9A, apos #1193
+RtlLeaveCriticalSection ok. Dois defeitos de exibicao persistiam:
+pilha cortada (linha longa + truncamento 240) e ONDE PAROU pegando
+linha host pos-crash (janela de 40 linhas nao alcancava a FALHA,
+empurrada pelo dump do anel de 200 linhas).
+Correcoes: build-game.ps1 linka com /MAP e publica
+MOHEuropeanAssaultUWP.map no artefato privado (mapeia exe+0x... ate
+a funcao; o offset da 0.2.24.0 nao tem mapa retroativo). Resumo com
+linhas curtas separadas (Acesso/VA guest/RIP/Pilha[i]), so nome do
+modulo, bytes do endereco como texto e VA guest correspondente via
+ea1943_guest_mem_offset. ONDE PAROU via uwp/host/log_parse.h com
+janela de 600 linhas, provado por tools/test_log_parse.cpp (4 casos,
+incl. foto 0.2.24.0: #1193, nunca host). Quebra do painel 92->76
+caracteres. Auditoria de ponteiro host truncado ao guest:
+ObReferenceObjectByName e IoBuildSynchronousFsdRequest devolviam
+(uint32_t)(uintptr_t)ptr; agora bridge_native_to_guest_va converte
+para VA guest ou 0 com log. Causa exata da escrita ainda nao provada
+-- proxima foto + mapa nomeiam a funcao. Nada declarado resolvido
+sem logos/titulo no Xbox.

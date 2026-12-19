@@ -128,6 +128,37 @@ static int bridge_buf_ok(uint32_t va, uint32_t bytes, const char *export_name)
     return 0;
 }
 
+
+/* Host pointer -> guest VA, ou 0 com log. Ponteiro de host truncado
+ * para 32 bits gravado na memoria guest vira endereco montado de
+ * bytes sem sentido quando o guest o dereferencia (log 0.2.24.0:
+ * escrita em 0x7666445C, bytes "\\dfv"). Quem devolve ponteiro ao
+ * guest passa por aqui: dentro da janela guest vira VA, fora vira 0
+ * (o guest tem branch para NULL; nao tem para lixo). */
+static uint32_t bridge_native_to_guest_va(const void *ptr,
+                                          const char *export_name)
+{
+    int64_t va;
+    if (!ptr)
+        return 0;
+    va = (int64_t)(uintptr_t)ptr - (int64_t)g_xbox_mem_offset;
+    if (va >= 0x1000 && va < 0x100000000LL)
+        return (uint32_t)va;
+    fprintf(stderr,
+            "  [KERNEL] %s: ponteiro host %p fora da janela guest; "
+            "devolvendo 0 ao guest em vez de truncar\n",
+            export_name, ptr);
+    fflush(stderr);
+    return 0;
+}
+
+/* Offset host->guest para o host nomear o endereco que falhou como
+ * VA guest no resumo do erro. */
+long long ea1943_guest_mem_offset(void)
+{
+    return (long long)g_xbox_mem_offset;
+}
+
 /* ── Synthetic VA range (for function exports) ─────────── */
 
 #define KERNEL_VA_BASE  0xFE000000u
@@ -6267,7 +6298,9 @@ static void bridge_ObReferenceObjectByName(void)
         &name, STACK_ARG(1), XBOX_TO_NATIVE(STACK_ARG(2)),
         XBOX_TO_NATIVE(STACK_ARG(3)), &object_local);
     if (object_va)
-        BRIDGE_MEM32(object_va) = (uint32_t)(uintptr_t)object_local;
+        BRIDGE_MEM32(object_va) =
+            bridge_native_to_guest_va(object_local,
+                                      "ObReferenceObjectByName");
 }
 
 /* ── RtlInitUnicodeString (ordinal 290, 2 args)
@@ -6478,12 +6511,14 @@ static void bridge_IoBuildDeviceIoControlRequest(void)
 
 static void bridge_IoBuildSynchronousFsdRequest(void)
 {
-    g_eax = (uint32_t)(uintptr_t)xbox_IoBuildSynchronousFsdRequest(
+    g_eax = bridge_native_to_guest_va(
+        xbox_IoBuildSynchronousFsdRequest(
         STACK_ARG(0), XBOX_TO_NATIVE(STACK_ARG(1)),
         XBOX_TO_NATIVE(STACK_ARG(2)), STACK_ARG(3),
         XBOX_TO_NATIVE(STACK_ARG(4)),
         bridge_resolve_handle_checked(STACK_ARG(5)),
-        (PXBOX_IO_STATUS_BLOCK)XBOX_TO_NATIVE(STACK_ARG(6)));
+        (PXBOX_IO_STATUS_BLOCK)XBOX_TO_NATIVE(STACK_ARG(6))),
+        "IoBuildSynchronousFsdRequest");
 }
 
 static void bridge_IoDeleteSymbolicLink(void)
