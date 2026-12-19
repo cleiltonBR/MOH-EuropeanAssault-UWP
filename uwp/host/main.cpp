@@ -173,17 +173,82 @@ std::string ModuleOf(void* addr)
 
 extern "C" void ea1943_kernel_ring_dump();
 
+// Offset dentro do modulo (base do exe): mapeia a funcao no binario
+// sem depender do endereco absoluto (ASLR muda a cada abertura).
+std::string ModuleOffset(void* addr)
+{
+    HMODULE mod = nullptr;
+    if (addr && GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCWSTR>(addr), &mod) && mod)
+    {
+        char buf[64]{};
+        std::snprintf(buf, sizeof(buf), "+0x%llX",
+                      static_cast<unsigned long long>(
+                          reinterpret_cast<uintptr_t>(addr) -
+                          reinterpret_cast<uintptr_t>(mod)));
+        return buf;
+    }
+    return "+?";
+}
+
 LONG WINAPI UnhandledFilter(EXCEPTION_POINTERS* info)
 {
-    char buf[1024]{};
+    char buf[2048]{};
     const DWORD code = info && info->ExceptionRecord
                            ? info->ExceptionRecord->ExceptionCode : 0;
     void* addr = info && info->ExceptionRecord
                      ? info->ExceptionRecord->ExceptionAddress : nullptr;
+    // Detalhes que mapeiam a funcao (log 0.2.22.0: AV apos #1184, sem
+    // endereco falho nem pilha -- nao dava para saber onde caiu):
+    // tipo de acesso + endereco que falhou (ExceptionInformation),
+    // RIP como offset no exe e enderecos de retorno da pilha como
+    // offsets. Varredura simples da pilha: valores que apontam para
+    // dentro do exe, sem unwinding (seguro mesmo com pilha danificada).
+    std::string detail;
+    if (info && info->ExceptionRecord &&
+        code == EXCEPTION_ACCESS_VIOLATION &&
+        info->ExceptionRecord->NumberParameters >= 2)
+    {
+        const ULONG_PTR kind = info->ExceptionRecord->ExceptionInformation[0];
+        const ULONG_PTR fault = info->ExceptionRecord->ExceptionInformation[1];
+        char d[160]{};
+        std::snprintf(d, sizeof(d), " Acesso: %s em 0x%llX.",
+                      kind == 0 ? "leitura" : kind == 1 ? "escrita"
+                      : kind == 8 ? "execucao (DEP)" : "desconhecido",
+                      static_cast<unsigned long long>(fault));
+        detail += d;
+    }
+    detail += " RIP exe" + ModuleOffset(addr) + ".";
+    if (info && info->ContextRecord)
+    {
+        HMODULE exe = GetModuleHandleW(nullptr);
+        const uintptr_t base = reinterpret_cast<uintptr_t>(exe);
+        const uintptr_t* sp = reinterpret_cast<const uintptr_t*>(
+            info->ContextRecord->Rsp);
+        std::string frames;
+        int found = 0;
+        for (int i = 0; i < 512 && found < 8; ++i)
+        {
+            uintptr_t v = 0;
+            __try { v = sp[i]; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+            if (v > base && v < base + 0x4000000)
+            {
+                char f[48]{};
+                std::snprintf(f, sizeof(f), " exe+0x%llX",
+                              static_cast<unsigned long long>(v - base));
+                frames += f;
+                ++found;
+            }
+        }
+        if (found)
+            detail += " Pilha (retornos):" + frames + ".";
+    }
     std::snprintf(buf, sizeof(buf),
-                  "Exceção não tratada: código 0x%08lX em 0x%p (%s). "
+                  "Exceção não tratada: código 0x%08lX em 0x%p (%s).%s "
                   "O jogo fechou; esta falha ficou registrada.",
-                  code, addr, ModuleOf(addr).c_str());
+                  code, addr, ModuleOf(addr).c_str(), detail.c_str());
     WriteLastError(buf);
     // Anel das ultimas 200 chamadas kernel (runtime) no log de etapas:
     // nomeia a chamada/thread onde o processo morreu.
@@ -858,8 +923,28 @@ private:
             else
                 pinned.push_back(raw);
         }
-        if (!stages.empty()) {
-            pinned.push_back(L"ONDE PAROU: " + stages.back());
+        // ONDE PAROU = ultima etapa do JOGO antes da falha. Defeito
+        // 0.2.22.0: pegava stages.back(), que era linha do host da
+        // abertura seguinte ("controle detectado", timestamp depois
+        // do crash). Agora: procura a ultima linha FALHA e volta ate
+        // a etapa anterior que nao seja do host pos-crash.
+        std::wstring where;
+        for (size_t i = stages.size(); i-- > 0;) {
+            if (stages[i].find(L"FALHA:") != std::wstring::npos) {
+                for (size_t j = i; j-- > 0;) {
+                    if (stages[j].find(L"] host:") == std::wstring::npos &&
+                        stages[j].find(L"FALHA:") == std::wstring::npos) {
+                        where = stages[j];
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        if (where.empty() && !stages.empty())
+            where = stages.back();
+        if (!where.empty()) {
+            pinned.push_back(L"ONDE PAROU: " + where);
         } else {
             pinned.push_back(L"ONDE PAROU: nenhuma etapa registrada.");
         }

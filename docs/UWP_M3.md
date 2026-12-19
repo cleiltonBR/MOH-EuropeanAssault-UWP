@@ -600,3 +600,16 @@ ninguem definiu -- host real e gate M2 nao duplicam), includes
 dos arquivos instrumentados conferidos, e build-game.ps1 agora
 captura cmake/build do runtime em log e emite as linhas de erro
 reais (C/LNK/MSB/CMake) como ::error::, igual compile/link.
+
+Log Xbox 0.2.22.0 (foto 2026-12-19): resumo em portugues funcionou.
+Violacao de acesso 0xC0000005 no exe apos #1183/#1184
+RtlEnter/LeaveCriticalSection (retornaram 0); queda em codigo
+guest/runtime sem bridge. Defeito do resumo: "ONDE PAROU" pegou
+linha do host da abertura seguinte (controle detectado) -- corrigido
+para ultima etapa do jogo antes da linha FALHA, ignorando host
+pos-crash. Captura de excecao agora registra tipo de acesso
+(leitura/escrita/execucao) + endereco que falhou, RIP como offset
+no exe e retornos da pilha como offsets, para mapear a funcao.
+Dispatch kernel sem bridge ja retornava 0; agora tambem nomeia o
+ordinal/caller no log de etapas em vez de seguir mudo. Nada
+declarado resolvido sem logos/titulo no Xbox.

@@ -11368,6 +11368,20 @@ static void kernel_thunk_dispatch_body(void)
         static uint8_t warned[XBOX_KERNEL_THUNK_TABLE_SIZE];
         if (!warned[slot]) {
             warned[slot] = 1;
+#ifdef XBOXRECOMP_UWP
+            /* Dispatch invalido nomeado no log de etapas (nao AV):
+             * ordinal sem bridge retorna 0 ao guest e fica registrado
+             * com caller, para o resumo mostrar a causa. */
+            {
+                extern void ea1943_stage_log(const char *msg);
+                char line[192];
+                snprintf(line, sizeof line,
+                         "kernel: ordinal %u (slot %d) SEM bridge; "
+                         "retornando 0 ao guest (caller 0x%08X)",
+                         ordinal, slot, g_xbox_kernel_caller);
+                ea1943_stage_log(line);
+            }
+#endif
             fprintf(stderr, "  [KERNEL] WARNING: no bridge for ordinal %u (slot %d), returning 0\n",
                     ordinal, slot);
             /* "Returning 0" is the harmless half. The damaging half is the
