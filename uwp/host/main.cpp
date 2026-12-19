@@ -283,7 +283,7 @@ std::vector<std::wstring> TailLines(const std::wstring& path, size_t maxLines)
     if (lines.size() > maxLines)
         lines.erase(lines.begin(), lines.end() - maxLines);
     for (auto& l : lines)
-        if (l.size() > 110) l = l.substr(0, 110) + L"…";
+        if (l.size() > 240) l = l.substr(0, 240) + L"…";
     return lines;
 }
 
@@ -769,7 +769,7 @@ private:
         }
         lines.push_back(L"");
         lines.push_back(L"Etapas do início do jogo (última = onde parou):");
-        auto stages = TailLines(g_localFolder + L"\\inicio-jogo.log", 14);
+        auto stages = TailLines(g_localFolder + L"\\inicio-jogo.log", 40);
         if (stages.empty())
             lines.push_back(L"(nenhuma tentativa de início registrada)");
         lines.insert(lines.end(), stages.begin(), stages.end());

@@ -1000,6 +1000,7 @@ static HANDLE bridge_take_handle(uint32_t token);
  * must resolve through the checked form and answer the guest with
  * STATUS_INVALID_HANDLE as a *status*, never as an exception. */
 static HANDLE bridge_resolve_handle_checked(uint32_t token);
+static HANDLE bridge_dup_handle(HANDLE h);
 
 static void bridge_NtClose(void)
 {
@@ -2124,9 +2125,12 @@ static void bridge_KeWaitForSingleObject(void)
         int type;
         HANDLE ge = ke_guest_event_prepare(object, &type);
         if (ge) {
+            HANDLE dup = bridge_dup_handle(ge);
+            if (!dup) { g_eax = 0xC0000008u; return; }
             g_eax = (uint32_t)xbox_KeWaitForSingleObject(
-                ge, wait_reason, wait_mode,
+                dup, wait_reason, wait_mode,
                 (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
+            CloseHandle(dup);
             if (g_eax == 0 && type == 1)               /* synchronization: consumed */
                 BRIDGE_MEM32(object + 4) = 0;
             return;
@@ -2146,9 +2150,14 @@ static void bridge_KeWaitForSingleObject(void)
         return;
     }
 
-    g_eax = (uint32_t)xbox_KeWaitForSingleObject(
-        h, wait_reason, wait_mode,
-        (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
+    {
+        HANDLE dup = bridge_dup_handle(h);
+        if (!dup) { g_eax = 0xC0000008u; return; }
+        g_eax = (uint32_t)xbox_KeWaitForSingleObject(
+            dup, wait_reason, wait_mode,
+            (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
+        CloseHandle(dup);
+    }
 }
 
 /* ── NtWaitForSingleObject (ordinal 233) ─────────────────── */
@@ -2170,8 +2179,13 @@ static void bridge_NtWaitForSingleObject(void)
         g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
         return;
     }
-    g_eax = (uint32_t)xbox_NtWaitForSingleObject(
-        handle, (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
+    {
+        HANDLE dup = bridge_dup_handle(handle);
+        if (!dup) { g_eax = 0xC0000008u; return; }
+        g_eax = (uint32_t)xbox_NtWaitForSingleObject(
+            dup, (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
+        CloseHandle(dup);
+    }
 }
 
 /* ── NtClearEvent (ordinal 186) ──────────────────────────── */
@@ -2255,9 +2269,20 @@ static void bridge_NtWaitForSingleObjectEx(void)
         g_eax = 0xC0000008u;    /* STATUS_INVALID_HANDLE, as a status */
         return;
     }
-    g_eax = (uint32_t)xbox_NtWaitForSingleObjectEx(
-        handle, (KPROCESSOR_MODE)wait_mode, (BOOLEAN)alertable,
-        XBOX_TO_NATIVE(timeout_ptr));
+    {
+        /* Duplica antes de esperar: o HANDLE resolvido e emprestado da
+         * tabela; outra thread pode NtClose o token (ex.: evento de
+         * startup 0x48000001) durante a espera e, no Xbox, esperar num
+         * handle fechado levanta 0xC0000008 em vez de retornar erro --
+         * log 0.2.16.0: ultima chamada #799 NtWaitForSingleObjectEx
+         * tid=6828 token 48000001. O duplicado e nosso ate o fim. */
+        HANDLE dup = bridge_dup_handle(handle);
+        if (!dup) { g_eax = 0xC0000008u; return; }
+        g_eax = (uint32_t)xbox_NtWaitForSingleObjectEx(
+            dup, (KPROCESSOR_MODE)wait_mode, (BOOLEAN)alertable,
+            XBOX_TO_NATIVE(timeout_ptr));
+        CloseHandle(dup);
+    }
 }
 
 /* ── MmQueryAddressProtect (ordinal 179) ─────────────────── */
@@ -2336,9 +2361,19 @@ static void bridge_NtWaitForMultipleObjectsEx(void)
 
     if (bridge_run_io_apcs(alertable, wait_mode))
         return;
+    for (i = 0; i < count; i++) {
+        HANDLE dup = bridge_dup_handle(handles[i]);
+        if (!dup) {
+            while (i > 0) CloseHandle(handles[--i]);
+            g_eax = 0xC0000008u;
+            return;
+        }
+        handles[i] = dup;
+    }
     g_eax = (uint32_t)xbox_NtWaitForMultipleObjectsEx(
         count, handles, wait_type, (BOOLEAN)alertable,
         XBOX_TO_NATIVE(timeout_ptr));
+    for (i = 0; i < count; i++) CloseHandle(handles[i]);
 }
 
 /*
@@ -4243,6 +4278,26 @@ static HANDLE bridge_resolve_handle_checked(uint32_t token)
     return NULL;
 }
 
+/* Uma referencia propria do HANDLE para uso prolongado (esperas).
+ * bridge_resolve_handle_checked empresta o HANDLE da tabela sem
+ * referencia: um NtClose concorrente do mesmo token -- ou do mesmo
+ * HANDLE emitido com o mesmo token a outro dono -- fecha o objeto
+ * debaixo da espera, e no Xbox isso levanta STATUS_INVALID_HANDLE
+ * em vez de WAIT_FAILED. Duplicar antes e fechar o duplicado depois
+ * mantem o objeto vivo; se a duplicacao falha (handle ja morto),
+ * NULL vira status para o guest, nunca excecao. Pseudo-handles
+ * duplicam para handles reais. */
+static HANDLE bridge_dup_handle(HANDLE h)
+{
+    HANDLE dup = NULL;
+    if (!h || h == INVALID_HANDLE_VALUE)
+        return NULL;
+    if (!DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(),
+                         &dup, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        return NULL;
+    return dup;
+}
+
 static HANDLE bridge_take_handle(uint32_t token)
 {
     if ((token & 0xFF000000u) == BRIDGE_HANDLE_TAG) {
@@ -5765,8 +5820,18 @@ static void bridge_KeQueryBasePriorityThread(void)
 
 static void bridge_KeSetBasePriorityThread(void)
 {
-    g_eax = (uint32_t)xbox_KeSetBasePriorityThread(
-        XBOX_TO_NATIVE(STACK_ARG(0)), (LONG)STACK_ARG(1));
+    /* STACK_ARG(0) e o objeto KTHREAD do guest (VA, ex.: 0x80001000 no
+     * log 0.2.16.0 #796), nao um HANDLE do host: passar
+     * XBOX_TO_NATIVE disso para Get/SetThreadPriority e handle
+     * invalido no Xbox. Resolve pelo shadow/token; sem host, no-op
+     * devolvendo prioridade anterior 0. */
+    uint32_t object = STACK_ARG(0);
+    HANDLE h = ke_shadow_lookup(object);
+    if (!h)
+        h = bridge_resolve_handle_checked(object);
+    g_eax = h ? (uint32_t)xbox_KeSetBasePriorityThread(
+                    h, (LONG)STACK_ARG(1))
+              : 0;
 }
 
 /* ── KeStallExecutionProcessor (ordinal 151, 1 arg) */
@@ -6119,11 +6184,21 @@ static void bridge_KeWaitForMultipleObjects(void)
             return;
         }
 
+    for (i = 0; i < count; i++) {
+        HANDLE dup = bridge_dup_handle(handles[i]);
+        if (!dup) {
+            while (i > 0) CloseHandle(handles[--i]);
+            g_eax = 0xC0000008u;
+            return;
+        }
+        handles[i] = dup;
+    }
     g_eax = (uint32_t)xbox_KeWaitForMultipleObjects(
         count, (PVOID *)handles, wait_type,
         STACK_ARG(3), (KPROCESSOR_MODE)STACK_ARG(4),
         (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_va),
         XBOX_TO_NATIVE(STACK_ARG(7)));
+    for (i = 0; i < count; i++) CloseHandle(handles[i]);
 
     /* Only a successful wait consumes synchronization events. WaitAny's
      * result selects one member; WaitAll consumes every signalled member. */
@@ -11089,6 +11164,32 @@ static void kernel_ring_unlock(void)
 }
 
 /* Registra a entrada; devolve o numero de sequencia da chamada. */
+static const char *kernel_ordinal_name(ULONG ordinal)
+{
+    switch (ordinal) {
+    case 99:  return "KeDelayExecutionThread";
+    case 143: return "KeSetBasePriorityThread";
+    case 145: return "KeSetEvent";
+    case 158: return "KeWaitForMultipleObjects";
+    case 159: return "KeWaitForSingleObject";
+    case 187: return "NtClose";
+    case 189: return "NtCreateEvent";
+    case 190: return "NtCreateFile";
+    case 202: return "NtOpenFile";
+    case 225: return "NtSetEvent";
+    case 233: return "NtWaitForSingleObject";
+    case 234: return "NtWaitForSingleObjectEx";
+    case 235: return "NtWaitForMultipleObjectsEx";
+    case 246: return "ObReferenceObjectByHandle";
+    case 255: return "PsCreateSystemThreadEx";
+    case 277: return "RtlEnterCriticalSection";
+    case 279: return "RtlEqualString";
+    case 289: return "RtlInitAnsiString";
+    case 294: return "RtlLeaveCriticalSection";
+    default:  return "";
+    }
+}
+
 static LONG64 kernel_ring_enter(ULONG ordinal, int slot, uint32_t ret,
                                 uint32_t a0, uint32_t a1, uint32_t a2,
                                 uint32_t a3)
@@ -11097,10 +11198,10 @@ static LONG64 kernel_ring_enter(ULONG ordinal, int slot, uint32_t ret,
     kernel_ring_lock();
     snprintf(g_kernel_ring[seq % EA1943_KERNEL_RING],
              sizeof g_kernel_ring[0],
-             "kernel #%lld tid=%lu ordinal %u slot %d ret=0x%08X "
-             "args=%08X %08X %08X %08X",
-             (long long)seq, (unsigned long)GetCurrentThreadId(),
-             ordinal, slot, ret, a0, a1, a2, a3);
+             "#%lld %s(%u) tid=%lu a=%08X %08X %08X",
+             (long long)seq, kernel_ordinal_name(ordinal), ordinal,
+             (unsigned long)GetCurrentThreadId(), a0, a1, a2);
+    (void)slot; (void)ret; (void)a3;
     kernel_ring_unlock();
     return seq;
 }
@@ -11114,11 +11215,11 @@ static void kernel_ring_leave(LONG64 seq, uint32_t eax)
     /* So completa se o slot ainda for desta chamada (anel nao girou). */
     {
         char head[32];
-        snprintf(head, sizeof head, "kernel #%lld ", (long long)seq);
+        snprintf(head, sizeof head, "#%lld ", (long long)seq);
         if (strncmp(line, head, strlen(head)) == 0) {
             len = strlen(line);
             snprintf(line + len, sizeof g_kernel_ring[0] - len,
-                     " -> retornou 0x%08X", eax);
+                     " -> %08X", eax);
         }
     }
     kernel_ring_unlock();
@@ -11281,11 +11382,10 @@ static void kernel_thunk_dispatch_body(void)
             extern void ea1943_stage_log(const char *msg);
             char line[224];
             snprintf(line, sizeof line,
-                     "kernel #%lld tid=%lu ordinal %u slot %d ret=0x%08X "
-                     "args=%08X %08X %08X %08X",
-                     (long long)ring_seq,
-                     (unsigned long)GetCurrentThreadId(), ordinal, slot,
-                     g_xbox_kernel_caller, a0, a1, a2, a3);
+                     "#%lld %s(%u) tid=%lu a=%08X %08X %08X",
+                     (long long)ring_seq, kernel_ordinal_name(ordinal),
+                     ordinal, (unsigned long)GetCurrentThreadId(),
+                     a0, a1, a2);
             ea1943_stage_log(line);
         }
     }
@@ -11326,9 +11426,9 @@ static void kernel_thunk_dispatch_body(void)
         extern void ea1943_stage_log(const char *msg);
         char line[160];
         snprintf(line, sizeof line,
-                 "kernel #%lld tid=%lu ordinal %u -> retornou 0x%08X",
-                 (long long)ring_seq,
-                 (unsigned long)GetCurrentThreadId(), ordinal, g_eax);
+                 "#%lld %s(%u) -> %08X",
+                 (long long)ring_seq, kernel_ordinal_name(ordinal),
+                 ordinal, g_eax);
         ea1943_stage_log(line);
     }
 #endif

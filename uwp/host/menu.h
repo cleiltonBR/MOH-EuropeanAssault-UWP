@@ -89,6 +89,7 @@ private:
     long long m_lastDrawMs = 0;
     std::wstring m_msgTitle;
     std::vector<std::wstring> m_msgLines;
+    int m_msgScroll = 0;  // rolagem do painel (D-pad cima/baixo)
 };
 
 } // namespace ea1943

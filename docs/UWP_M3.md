@@ -449,3 +449,36 @@ terminate e saída fatal) com flush por linha. A próxima foto nomeia a
 chamada e a thread exatas onde parou, mesmo depois da 64ª.
 
 Não declarado resolvido: prova continua sendo logos/título no Xbox.
+
+## Log 0.2.16.0 (2026-12-19, foto do Cleilton) — #799 e painel legível
+
+Progresso provado: 799 chamadas kernel registradas. Últimas: tid=6448
+277 RtlEnterCriticalSection / 294 RtlLeaveCriticalSection, 99
+KeDelayExecutionThread, 189 NtCreateEvent, 255 PsCreateSystemThreadEx,
+246 ObReferenceObjectByHandle (token 0x48000002), 143
+KeSetBasePriorityThread (objeto 0x80001000); tid=6828 (thread nova)
+277/294 e por fim **#799 ordinal 234 NtWaitForSingleObjectEx** sobre o
+token **0x48000001** (evento de startup, slot 1 da tabela). Falha
+0xC0000008 depois dela; o "-> retornou" não é visível porque a linha
+era truncada/cortada na TV (reclamação dele: textos grandes ocultos).
+
+Causa tratada: `bridge_resolve_handle_checked` empresta o HANDLE da
+tabela sem referência — um NtClose concorrente do mesmo token (ou do
+mesmo HANDLE emitido com o mesmo token a outro dono) fecha o objeto
+debaixo da espera, e no Xbox esperar num handle fechado levanta
+STATUS_INVALID_HANDLE em vez de WAIT_FAILED. Correção: novo
+`bridge_dup_handle` duplica o HANDLE antes de toda espera
+(NtWaitForSingleObject/Ex, NtWaitForMultipleObjectsEx,
+KeWaitForSingleObject, KeWaitForMultipleObjects) e fecha o duplicado
+depois; duplicação que falha vira status para o guest, nunca exceção.
+Vizinho da mesma classe: KeSetBasePriorityThread passava
+`XBOX_TO_NATIVE(objeto guest)` para Get/SetThreadPriority — agora
+resolve shadow/token ou vira no-op.
+
+Painel Último erro/log legível: quebra de linha (wrap) em trechos que
+cabem, fonte menor, painel quase tela cheia, rolagem no D-pad
+cima/baixo, 40 linhas de etapas, e linhas do anel curtas com o NOME
+da chamada (`#799 NtWaitForSingleObjectEx(234) tid=6828 a=48000001
+... -> resultado`), sem corte lateral. Anel 200 + flush mantidos.
+
+Não declarado resolvido: prova continua sendo logos/título no Xbox.

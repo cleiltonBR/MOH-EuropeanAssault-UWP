@@ -224,7 +224,11 @@ std::string Menu::Update(GamepadButtons buttons, GamepadButtons prev) {
     // Oculto, qualquer comando traz o menu de volta exatamente onde
     // estava (selecao e valores intactos; o comando so reexibe).
     if (!m_msgLines.empty()) {  // painel de erro/log aberto
-        if (pressed(GamepadButtons::A) || pressed(GamepadButtons::B))
+        if (pressed(GamepadButtons::DPadDown))
+            m_msgScroll += 5;
+        else if (pressed(GamepadButtons::DPadUp))
+            m_msgScroll = std::max(0, m_msgScroll - 5);
+        else if (pressed(GamepadButtons::A) || pressed(GamepadButtons::B))
             m_msgLines.clear();
         return "";
     }
@@ -523,20 +527,51 @@ void Menu::Draw(float width, float height) {
          F(22), kMuted, false, true);
 
     if (!m_msgLines.empty()) {
-        const float pw = X(1240), px = (width - pw) / 2;
-        const float lh = Y(34);
-        const float ph = Y(150) + lh * static_cast<float>(m_msgLines.size());
-        const float py = std::max(Y(40), (height - ph) / 2);
-        Panel(px, py, pw, ph, 0.94f);
-        Text(L"★ " + m_msgTitle, px + X(40), py + Y(18), pw - X(80), Y(52),
-             F(36), kGoldLight, true);
-        float ly = py + Y(86);
+        // Painel de log legivel na TV (reclamacao do Cleilton na
+        // 0.2.16.0: linhas grandes cortadas a direita e embaixo).
+        // Quebra cada linha em trechos que cabem, fonte menor,
+        // painel quase tela cheia e rolagem no D-pad cima/baixo.
+        const float pw = X(1560), px = (width - pw) / 2;
+        const float ph = Y(940), py = (height - ph) / 2;
+        const float lh = Y(30);
+        const size_t kWrap = 92;  // caracteres por trecho na fonte 21
+        std::vector<std::wstring> wrapped;
         for (const auto& line : m_msgLines) {
-            Text(line, px + X(40), ly, pw - X(80), lh, F(24), kText);
+            if (line.size() <= kWrap) { wrapped.push_back(line); continue; }
+            size_t pos = 0;
+            while (pos < line.size()) {
+                size_t take = std::min(kWrap, line.size() - pos);
+                if (pos + take < line.size()) {
+                    const size_t sp = line.rfind(L' ', pos + take);
+                    if (sp != std::wstring::npos && sp > pos + kWrap / 2)
+                        take = sp - pos;
+                }
+                wrapped.push_back((pos ? L"    " : L"") +
+                                  line.substr(pos, take));
+                pos += take;
+                while (pos < line.size() && line[pos] == L' ') pos++;
+            }
+        }
+        const int visible = static_cast<int>((ph - Y(170)) / lh);
+        const int maxScroll = std::max(
+            0, static_cast<int>(wrapped.size()) - visible);
+        m_msgScroll = std::clamp(m_msgScroll, 0, maxScroll);
+        Panel(px, py, pw, ph, 0.96f);
+        Text(L"★ " + m_msgTitle, px + X(40), py + Y(16), pw - X(80),
+             Y(50), F(34), kGoldLight, true);
+        float ly = py + Y(78);
+        for (int i = m_msgScroll;
+             i < static_cast<int>(wrapped.size()) &&
+             i < m_msgScroll + visible; ++i) {
+            Text(wrapped[i], px + X(40), ly, pw - X(80), lh, F(21),
+                 kText);
             ly += lh;
         }
-        Text(L"A / B — Fechar", px + X(40), py + ph - Y(52), pw - X(80),
-             Y(40), F(24), kMuted);
+        Text(maxScroll > 0
+                 ? L"↑↓ Rolar   A / B — Fechar"
+                 : L"A / B — Fechar",
+             px + X(40), py + ph - Y(50), pw - X(80), Y(38), F(22),
+             kMuted);
     }
 
     m_ctx->PopLayer();
@@ -548,6 +583,7 @@ void Menu::ShowMessage(const std::wstring& title,
     m_hidden = false;
     m_msgTitle = title;
     m_msgLines = lines;
+    m_msgScroll = 0;
 }
 
 } // namespace ea1943
