@@ -246,6 +246,25 @@ static BOOL CALLBACK xbox_cs_single_init(PINIT_ONCE o, PVOID p, PVOID *c)
     return TRUE;
 }
 
+extern ptrdiff_t g_xbox_mem_offset;
+
+/* Canonical guest VA for the shadow key. The same RAM bytes are visible
+ * at the base VA, at every 64 MB mirror (wrap modulo 64 MB) and in the
+ * contiguous window at 0x80000000+physical -- the title in the 0.2.17.0
+ * Xbox log takes its lock at 0x83912EF0. Keying on the raw pointer gave
+ * each alias its own host lock: two threads could hold "the same" guest
+ * lock at once, and a Leave through another alias released a lock the
+ * caller did not own (undefined; access violation in the container). */
+static uintptr_t xbox_cs_key(PRTL_CRITICAL_SECTION guest)
+{
+    uint32_t va = (uint32_t)((uintptr_t)guest - (uintptr_t)g_xbox_mem_offset);
+    if (va >= 0x80000000u && va < 0x84000000u)
+        va -= 0x80000000u;              /* contiguous window -> physical */
+    if (va < 0x80000000u)
+        va &= 0x03FFFFFFu;              /* RAM mirrors wrap modulo 64 MB */
+    return (uintptr_t)va;
+}
+
 static CRITICAL_SECTION* xbox_cs_shadow(PRTL_CRITICAL_SECTION guest)
 {
     if (g_cs_single_mode < 0) {
@@ -261,7 +280,7 @@ static CRITICAL_SECTION* xbox_cs_shadow(PRTL_CRITICAL_SECTION guest)
         InitOnceExecuteOnce(&g_cs_single_once, xbox_cs_single_init, NULL, NULL);
         return &g_cs_single;
     }
-    uintptr_t key = (uintptr_t)guest;
+    uintptr_t key = xbox_cs_key(guest);
     CRITICAL_SECTION* found = NULL;
     size_t home, i;
 
@@ -315,8 +334,7 @@ static CRITICAL_SECTION* xbox_cs_shadow(PRTL_CRITICAL_SECTION guest)
  * TryEnter first, so the common uncontended path costs nothing extra.
  */
 /* The guest VA is what cross-references against a disassembly; the native
- * pointer does not. */
-extern ptrdiff_t g_xbox_mem_offset;
+ * pointer does not. (g_xbox_mem_offset is declared above xbox_cs_shadow.) */
 
 extern RECOMP_TLS uint32_t g_esp;
 extern uint32_t g_xbox_code_lo, g_xbox_code_hi;
@@ -528,11 +546,47 @@ VOID __stdcall xbox_RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION CriticalSectio
 {
     CRITICAL_SECTION* cs = xbox_cs_shadow(CriticalSection);
     if (cs) {
+        /* Leaving a lock this thread does not own is undefined on Win32
+         * and faults in the Xbox container (0.2.17.0: access violation
+         * right after RtlLeaveCriticalSection #1156, no return logged).
+         * It happens when Enter/TryEnter and Leave reached different
+         * shadows (alias VA, or the old separate TryEnter table) or the
+         * guest simply over-leaves. Refuse and say so instead of dying. */
+        if (cs->OwningThread != (HANDLE)(uintptr_t)GetCurrentThreadId()) {
+            static LONG s_unowned_reports;
+            if (InterlockedIncrement(&s_unowned_reports) <= 16) {
+                fprintf(stderr, "  [CS] thread %lu leaving guest lock "
+                                "0x%08X it does not own (owner %lu, "
+                                "recursion %ld); ignored\n",
+                        GetCurrentThreadId(),
+                        (uint32_t)xbox_cs_key(CriticalSection),
+                        (unsigned long)(uintptr_t)cs->OwningThread,
+                        (long)cs->RecursionCount);
+                fflush(stderr);
+            }
+            return;
+        }
         InterlockedIncrement(&g_cs_leaves);
         crt_lock_trace("drop", CriticalSection);
         xbox_cs_clear_owner(cs);
         LeaveCriticalSection(cs);
     }
+}
+
+BOOLEAN __stdcall xbox_RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
+{
+    /* Same shadow table as Enter/Leave. The bridge used to keep its own
+     * TryEnter table, so a lock taken with TryEnter excluded nobody on
+     * the Enter path and its Leave released an unowned shadow. */
+    CRITICAL_SECTION* cs = xbox_cs_shadow(CriticalSection);
+    if (!cs)
+        return FALSE;
+    if (!TryEnterCriticalSection(cs))
+        return FALSE;
+    InterlockedIncrement(&g_cs_enters);
+    crt_lock_trace("take", CriticalSection);
+    xbox_cs_note_owner(cs);
+    return TRUE;
 }
 
 VOID __stdcall xbox_RtlInitializeCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)

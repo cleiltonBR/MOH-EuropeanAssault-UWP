@@ -482,3 +482,38 @@ da chamada (`#799 NtWaitForSingleObjectEx(234) tid=6828 a=48000001
 ... -> resultado`), sem corte lateral. Anel 200 + flush mantidos.
 
 Não declarado resolvido: prova continua sendo logos/título no Xbox.
+
+## Log 0.2.17.0 (2026-12-19, foto do Cleilton) — AV na critical section
+
+Progresso provado: handle inválido (0xC0000008) sumiu; 799 -> 1156
+chamadas kernel. Agora exceção 0xC0000005 (access violation) dentro do
+próprio exe, após #1156 RtlLeaveCriticalSection(294) tid=2560 sobre a
+CS guest 0x83912EF0, sem retorno registrado. Antes: NtSetEvent ok,
+threads 2284/2560 entrando/saindo da mesma CS, KeDelayExecutionThread ok.
+
+Causas tratadas na auditoria das critical sections:
+1. TryEnter tinha tabela shadow PRÓPRIA na bridge, separada da tabela
+   de Enter/Leave (kernel_rtl.c): lock tomado com TryEnter não excluía
+   ninguém no caminho Enter, e o Leave dele soltava shadow sem dono —
+   LeaveCriticalSection sem dono é indefinido no Win32 e falha no
+   container. Agora xbox_RtlTryEnterCriticalSection usa a MESMA shadow.
+2. Chave da shadow era o ponteiro cru: o mesmo objeto guest é visível
+   no VA base, nos mirrors de 64 MB e na janela contígua
+   0x80000000+físico (a CS do log está em 0x83912EF0). Alias diferente
+   = shadow diferente = mesmo defeito. Chave agora é o VA guest
+   canônico (contígua -> físico, mirrors módulo 64 MB).
+3. Leave sem dono agora é recusado e registrado em jogo-saida.log
+   (tid, CS, dono, recursão) em vez de derrubar o processo.
+
+## Persistência da importação (pedido do Cleilton, mesmo pacote)
+
+Dados importados vivem no LocalFolder (identidade do pacote estável:
+CleiltonBR.MOHEuropeanAssaultUWP / CN=CleiltonBR), então instalar por
+cima mantém a cópia; Iniciar já validava pelos arquivos
+(GameDataProblem). O que faltava: GameDataReady existia mas nunca era
+chamada — o menu abria sem dizer que o jogo já estava importado.
+Agora a abertura detecta default.xbe (XBEH) + DATA e mostra
+"Jogo importado. Pronto para jogar — Armazenamento > Iniciar o Jogo.",
+sem reimportar. Detecção pelos arquivos, sem depender de marcador.
+
+Não declarado resolvido: prova continua sendo logos/título no Xbox.

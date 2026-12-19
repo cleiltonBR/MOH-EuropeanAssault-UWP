@@ -580,6 +580,21 @@ private:
                 ApplicationData::Current().LocalFolder().Path().c_str();
             m_menu.Init(dxgiDevice.get(), m_swapChain.get(), pkg, local);
             Log("Menu European Assault 1943 inicializado (previa aprovada)");
+            // Persistencia da importacao: os dados vivem no LocalFolder
+            // (identidade do pacote estavel), entao instalar por cima
+            // mantem o jogo importado. Detectar na abertura e mostrar
+            // pronto -- sem pedir importacao de novo. A deteccao e pelos
+            // arquivos (default.xbe XBEH + DATA), nao por marcador: se
+            // estao la, esta pronto, e Iniciar vai direto.
+            if (ea1943::game_import::GameDataReady()) {
+                m_menu.SetStatus(
+                    L"Jogo importado. Pronto para jogar \u2014 "
+                    L"Armazenamento > Iniciar o Jogo.");
+                Log("Importacao detectada nos dados do app: jogo pronto, "
+                    "sem reimportar");
+            } else {
+                Log("Jogo ainda nao importado (ou copia incompleta)");
+            }
         } catch (...) {
             Log("Menu: falha ao inicializar Direct2D");
         }
