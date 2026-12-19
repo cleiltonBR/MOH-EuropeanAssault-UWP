@@ -561,6 +561,13 @@ typedef struct {
 
 static WaveOutState g_waveout = { 0 };
 
+#ifdef XBOXRECOMP_UWP
+extern void ea1943_stage_log(const char *msg);
+#define APU_STAGE(m) ea1943_stage_log(m)
+#else
+#define APU_STAGE(m) ((void)0)
+#endif
+
 void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
 {
     (void)errp;
@@ -577,8 +584,10 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
             apu_wav_open(wav, secs ? atof(secs) : 0.0);
     }
 
+    APU_STAGE("audio: inicializando saida XAudio2/APU");
     /* Try XAudio2 first (lower latency) */
     if (xa2_init()) {
+        APU_STAGE("audio: XAudio2 ok");
         /* Pacing marks in samples (xa2_pacing_marks): high is all the
          * device buffers, capped so a period submitted below it never
          * fills a buffer the voice has no slot for; low is half of it. */
@@ -594,6 +603,7 @@ void mcpx_apu_monitor_init(MCPXAPUState *d, Error **errp)
                             " expect underruns\n");
         return;
     }
+    APU_STAGE("audio: XAudio2 indisponivel; fallback waveOut (inerte no UWP)");
     fprintf(stderr, "[APU] %s unavailable, falling back to waveOut\n", XA2_BACKEND_NAME);
 
     WAVEFORMATEX wfx = { 0 };
@@ -1529,6 +1539,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
     qemu_cond_init(&d->cond);
     qemu_cond_init(&d->idle_cond);
 
+    APU_STAGE("audio: APU init (VP/DSP/mixer)");
     /* Init VP (voice processor) */
     mcpx_apu_vp_init(d);
 
@@ -1545,6 +1556,7 @@ MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr)
         warn_reportf_err(local_err, "mcpx_apu_monitor_init failed: ");
     }
 
+    APU_STAGE("audio: APU monitor ok; criando thread de frames");
     /* Start background frame thread */
     qemu_thread_create(&d->apu_thread, "mcpx.apu_thread",
                        mcpx_apu_frame_thread, d, QEMU_THREAD_JOINABLE);

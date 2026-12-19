@@ -557,3 +557,27 @@ que resolve o pedido dele sem depender de redefinir a cada versão.
 
 Resolução 1440p testada por ele sem iniciar: não é defeito gráfico —
 o crash é no boot, antes de desenhar qualquer frame.
+
+## Log 0.2.19.0 — queda depois da chamada kernel #1182
+
+Foto do Cleilton: fim do anel com #1173–#1182 TODAS retornando 0
+(RtlEnter/LeaveCriticalSection em 83912EF0/83912F28/005245F8,
+NtClose token 48000005 ok). A linha da falha ficou fora da foto
+(topo do painel rolado) — código da exceção desconhecido nesta
+foto. Queda é depois da #1182, fora das chamadas kernel
+registradas: inicialização gráfica/áudio/FMV ou código guest sem
+bridge.
+
+Resposta (instrumentação fora da bridge, flush por linha no
+inicio-jogo.log): host D3D11 device/swapchain, controle
+Windows.Gaming.Input, primeiro frame do jogo no scanout, primeiro
+Present com jogo rodando; presenter UWP ativo, NV2A definiu
+framebuffer, primeiro frame apresentado, primeiro flip GPU;
+FMV solicitado pelo guest (video_pump UWP); APU init/VP/DSP/mixer,
+XAudio2 ok ou indisponível, thread de frames; OHCI separado da
+APU no boot; primeira abertura de arquivo de dados do guest
+(caminho + status) na bridge. Guarda: pitch do framebuffer fora
+de 1–8 bytes/pixel é recusado no presenter (leitura além do
+framebuffer derrubaria o processo). Painel Último erro/log: código
+da última falha FIXO no topo, fora da rolagem — a foto sempre
+captura. Nada declarado resolvido sem logos/título no Xbox.

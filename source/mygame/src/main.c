@@ -1222,6 +1222,7 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
      * and a model nothing traps into never sees a register. The APU walks
      * Xbox physical RAM to find voice buffers, so it gets the guest RAM
      * base. */
+    STAGE("jogo: inicializando APU (audio)");
     if (getenv("RECOMP_AC97_READY")) {
         g_apu_state = mcpx_apu_init_standalone((uint8_t *)xbox_GetMemoryBase());
         fprintf(stderr, "[BOOT] emulated APU %s\n",
@@ -1231,10 +1232,12 @@ static int game_boot(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* The XDK's XInput drives the USB host controllers directly; the OHCI
      * model (RECOMP_USB) answers them with a pad fed from the host's
      * keyboard and XInput pads. */
+    STAGE("jogo: APU retornou; inicializando OHCI (controle USB)");
     {
         extern void xbox_OhciInit(void);
         xbox_OhciInit();
     }
+    STAGE("jogo: OHCI ok");
 
     STAGE("jogo: APU/OHCI ok; inicializando kernel");
     /* Step 3: Initialize Xbox kernel */

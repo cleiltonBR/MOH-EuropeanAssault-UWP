@@ -532,6 +532,7 @@ private:
             D3D_FEATURE_LEVEL_10_0,
         };
         D3D_FEATURE_LEVEL created{};
+        StageLog("host: criando device D3D11");
         check_hresult(D3D11CreateDevice(
             nullptr,
             D3D_DRIVER_TYPE_HARDWARE,
@@ -546,6 +547,7 @@ private:
         m_context1 = m_context.as<ID3D11DeviceContext1>();
         Log("D3D11: dispositivo criado, feature level 0x" +
             std::to_string(static_cast<unsigned>(created)));
+        StageLog("host: device D3D11 ok; criando swapchain da CoreWindow");
 
         com_ptr<IDXGIDevice> dxgiDevice = m_device.as<IDXGIDevice>();
         com_ptr<IDXGIAdapter> adapter;
@@ -571,6 +573,8 @@ private:
             m_device.get(), winrt::get_unknown(m_window), &desc, nullptr, m_swapChain.put()));
         Log("D3D11: swap chain da CoreWindow criada " +
             std::to_string(m_width) + "x" + std::to_string(m_height));
+        StageLog("host: swapchain ok " + std::to_string(m_width) + "x" +
+                 std::to_string(m_height));
         CreateRenderTarget();
         try {
             const std::wstring pkg =
@@ -661,6 +665,10 @@ private:
         {
             m_padWasConnected = padConnected;
             Log(padConnected ? "Controle conectado" : "Controle desconectado");
+            if (padConnected && !m_stageFirstPad) {
+                m_stageFirstPad = true;
+                StageLog("host: controle (Windows.Gaming.Input) detectado");
+            }
         }
         if (buttons != m_prevButtons)
         {
@@ -732,6 +740,12 @@ private:
         if (m_gameRunning && !m_paused) {
             uint32_t fw = 0, fh = 0; long seq = 0;
             const uint32_t* frame = xbox_FramebufferUwpFrame(&fw, &fh, &seq);
+            if (frame && !m_stageFirstFrame) {
+                m_stageFirstFrame = true;
+                StageLog("host: primeiro frame do jogo no scanout " +
+                         std::to_string(fw) + "x" + std::to_string(fh) +
+                         " seq=" + std::to_string(seq));
+            }
             if (frame)
                 m_menu.DrawGameFrame(frame, fw, fh,
                     static_cast<float>(m_width), static_cast<float>(m_height));
@@ -743,6 +757,11 @@ private:
 
         UpdateMusicFade();
         const HRESULT hr = m_swapChain->Present(1, 0);
+        if (m_gameRunning && !m_stageFirstPresent) {
+            m_stageFirstPresent = true;
+            StageLog("host: primeiro Present com jogo rodando hr=0x" +
+                     std::to_string(static_cast<unsigned>(hr)));
+        }
         ++m_frames;
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
         {
@@ -790,14 +809,17 @@ private:
     void ShowLastErrorLog()
     {
         std::vector<std::wstring> lines;
+        // Falha FIXA no topo do painel (fora da rolagem): na foto da
+        // 0.2.19.0 o codigo da excecao ficou fora do quadro rolado.
+        std::vector<std::wstring> pinned;
         auto err = TailLines(g_localFolder + L"\\ultimo-erro.txt", 4);
         if (err.empty())
-            lines.push_back(L"Nenhuma falha registrada até agora.");
+            pinned.push_back(L"Última falha: nenhuma registrada até agora.");
         else {
-            lines.push_back(L"Última falha:");
-            lines.insert(lines.end(), err.begin(), err.end());
+            pinned.push_back(L"Última falha:");
+            pinned.insert(pinned.end(), err.begin(), err.end());
         }
-        lines.push_back(L"");
+        pinned.push_back(L"");
         lines.push_back(L"Etapas do início do jogo (última = onde parou):");
         auto stages = TailLines(g_localFolder + L"\\inicio-jogo.log", 40);
         if (stages.empty())
@@ -809,7 +831,7 @@ private:
         if (tail.empty())
             lines.push_back(L"(sem saída do jogo registrada)");
         lines.insert(lines.end(), tail.begin(), tail.end());
-        m_menu.ShowMessage(L"Último erro / log", lines);
+        m_menu.ShowMessage(L"Último erro / log", lines, pinned);
     }
 
     void StartGame()
@@ -896,6 +918,9 @@ private:
     MediaPlayer m_music{ nullptr };
     ea1943::Menu m_menu;
     bool m_gameRunning = false;
+    bool m_stageFirstFrame = false;
+    bool m_stageFirstPresent = false;
+    bool m_stageFirstPad = false;
     bool m_paused = false;
     GamepadButtons m_prevButtonsRaw = GamepadButtons::None;
     double m_musicTargetVolume = 0.0;

@@ -18,6 +18,10 @@
 #include <windows.h>
 
 extern ptrdiff_t xbox_GetMemoryOffset(void);
+/* Log de etapas do host (inicio-jogo.log, flush por linha): presenter
+ * fora da bridge kernel -- sem isto uma queda grafica nao nomeia etapa. */
+extern void ea1943_stage_log(const char *msg);
+static volatile LONG s_stage_set, s_stage_present, s_stage_stats;
 
 static uint32_t s_fb_va, s_fb_pitch, s_fb_width = 640, s_fb_height = 480;
 static uint32_t s_fb_aa_sy = 1;
@@ -31,6 +35,13 @@ static volatile LONG s_present_seq;
 
 void xbox_FramebufferWindowSet(uint32_t fb_va, uint32_t pitch)
 {
+    if (InterlockedCompareExchange(&s_stage_set, 1, 0) == 0) {
+        char b[128];
+        snprintf(b, sizeof b,
+                 "grafico: NV2A/presenter definiu framebuffer va=0x%08X pitch=%u",
+                 fb_va, pitch);
+        ea1943_stage_log(b);
+    }
     s_fb_va = fb_va;
     if (pitch)
         s_fb_pitch = pitch;
@@ -51,6 +62,17 @@ void xbox_FramebufferWindowPresent(uint32_t fb_va, uint32_t pitch)
 
     if (!fb_va || !pitch)
         return;
+    /* pitch vem do guest: fora de 1..8 bytes/pixel a conversao leria
+     * memoria alem do framebuffer e derrubaria o processo no container. */
+    if (pitch < s_fb_width || pitch > s_fb_width * 8u)
+        return;
+    if (InterlockedCompareExchange(&s_stage_present, 1, 0) == 0) {
+        char b[128];
+        snprintf(b, sizeof b,
+                 "grafico: primeiro frame do guest apresentado va=0x%08X pitch=%u",
+                 fb_va, pitch);
+        ea1943_stage_log(b);
+    }
     next = (s_present_idx == 0) ? 1 : 0;
     if (!s_present[next]) {
         s_present[next] = (uint32_t *)calloc((size_t)s_fb_width * s_fb_height, 4);
@@ -121,15 +143,23 @@ int xbox_FramebufferWindowPvideoActive(void)
 
 void xbox_FramebufferWindowFrameStats(uint32_t draws)
 {
+    if (InterlockedCompareExchange(&s_stage_stats, 1, 0) == 0) {
+        char b[112];
+        snprintf(b, sizeof b,
+                 "grafico: primeiro flip NV2A/GPU (draws=%u)", draws);
+        ea1943_stage_log(b);
+    }
     InterlockedIncrement(&s_flips);
     InterlockedExchange(&s_frame_draws, (LONG)draws);
 }
 
 void xbox_FramebufferWindowStart(void)
 {
-    if (InterlockedCompareExchange(&s_running, 1, 0) == 0)
+    if (InterlockedCompareExchange(&s_running, 1, 0) == 0) {
         fprintf(stderr, "  [FBWIN-UWP] presentation state active; "
                         "host owns CoreWindow scanout\n");
+        ea1943_stage_log("grafico: presenter UWP ativo (host dono do scanout D3D11)");
+    }
 }
 
 int xbox_FramebufferDumpBmp(const char *path)

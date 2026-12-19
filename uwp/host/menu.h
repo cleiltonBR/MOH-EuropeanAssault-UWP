@@ -54,8 +54,11 @@ public:
     std::wstring StatusLine() const { return m_status; }
     void SetStatus(const std::wstring& s) { m_status = s; }
     // Painel de mensagem/erro sobre o menu (PT-BR); A ou B fecha.
+    // pinned: linhas fixas no topo do painel, fora da rolagem (ex.:
+    // codigo da ultima falha -- a foto sempre captura, mesmo rolado).
     void ShowMessage(const std::wstring& title,
-                     const std::vector<std::wstring>& lines);
+                     const std::vector<std::wstring>& lines,
+                     const std::vector<std::wstring>& pinned = {});
 
 private:
     void BuildSections();
@@ -89,6 +92,7 @@ private:
     long long m_lastDrawMs = 0;
     std::wstring m_msgTitle;
     std::vector<std::wstring> m_msgLines;
+    std::vector<std::wstring> m_msgPinned;
     int m_msgScroll = 0;  // rolagem do painel (D-pad cima/baixo)
 };
 

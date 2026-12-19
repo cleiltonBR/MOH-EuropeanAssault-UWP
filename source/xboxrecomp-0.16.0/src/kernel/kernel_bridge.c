@@ -4465,6 +4465,22 @@ static NTSTATUS bridge_create_file_impl(
                     g_xbox_kernel_caller, status);
     }
     fflush(stderr);
+#ifdef XBOXRECOMP_UWP
+    /* Primeira abertura de arquivo de dados do guest (sucesso ou falha):
+     * etapa fora do anel kernel, para a foto nomear se o boot chegou
+     * aos dados do jogo. */
+    {
+        static volatile LONG s_first_open;
+        if (InterlockedCompareExchange(&s_first_open, 1, 0) == 0) {
+            extern void ea1943_stage_log(const char *msg);
+            char b[256];
+            snprintf(b, sizeof b,
+                     "dados: primeira abertura do guest %s -> 0x%08X",
+                     gpath, status);
+            ea1943_stage_log(b);
+        }
+    }
+#endif
     return st;
 }
 

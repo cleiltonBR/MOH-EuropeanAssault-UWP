@@ -187,8 +187,14 @@ int xbox_VideoIsPlaying(void)
 
 #else  /* !_WIN32 || XBOXRECOMP_UWP: sem janela propria; FMV e do host */
 #include <stdio.h>
+#include <string.h>
+extern void ea1943_stage_log(const char *msg);
 int xbox_VideoPlayFile(const char *p)
 {
+    char b[320];
+    snprintf(b, sizeof b, "fmv: video solicitado pelo guest: %s",
+             p ? p : "(null)");
+    ea1943_stage_log(b);
     fprintf(stderr, "  [VIDEO] pump sem janela neste host; FMV via host: %s\n",
             p ? p : "(null)");
     return -1;

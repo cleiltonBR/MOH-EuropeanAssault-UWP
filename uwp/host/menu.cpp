@@ -243,7 +243,7 @@ std::string Menu::Update(GamepadButtons buttons, GamepadButtons prev) {
     // View: oculta/exibe o menu para ver a arte de fundo em tela cheia.
     // Oculto, qualquer comando traz o menu de volta exatamente onde
     // estava (selecao e valores intactos; o comando so reexibe).
-    if (!m_msgLines.empty()) {  // painel de erro/log aberto
+    if (!m_msgLines.empty() || !m_msgPinned.empty()) {  // painel de erro/log aberto
         if (pressed(GamepadButtons::DPadDown))
             m_msgScroll += 5;
         else if (pressed(GamepadButtons::DPadUp))
@@ -574,7 +574,27 @@ void Menu::Draw(float width, float height) {
                 while (pos < line.size() && line[pos] == L' ') pos++;
             }
         }
-        const int visible = static_cast<int>((ph - Y(170)) / lh);
+        // Linhas fixas (falha) sempre visiveis abaixo do titulo; a
+        // rolagem vale so para o restante do log.
+        std::vector<std::wstring> pinnedWrapped;
+        for (const auto& line : m_msgPinned) {
+            size_t pos = 0;
+            if (line.empty()) { pinnedWrapped.push_back(line); continue; }
+            while (pos < line.size()) {
+                size_t take = std::min(kWrap, line.size() - pos);
+                if (pos + take < line.size()) {
+                    const size_t sp = line.rfind(L' ', pos + take);
+                    if (sp != std::wstring::npos && sp > pos + kWrap / 2)
+                        take = sp - pos;
+                }
+                pinnedWrapped.push_back((pos ? L"    " : L"") +
+                                        line.substr(pos, take));
+                pos += take;
+                while (pos < line.size() && line[pos] == L' ') pos++;
+            }
+        }
+        const float pinnedH = lh * static_cast<float>(pinnedWrapped.size());
+        const int visible = static_cast<int>((ph - Y(170) - pinnedH) / lh);
         const int maxScroll = std::max(
             0, static_cast<int>(wrapped.size()) - visible);
         m_msgScroll = std::clamp(m_msgScroll, 0, maxScroll);
@@ -582,6 +602,10 @@ void Menu::Draw(float width, float height) {
         Text(L"★ " + m_msgTitle, px + X(40), py + Y(16), pw - X(80),
              Y(50), F(34), kGoldLight, true);
         float ly = py + Y(78);
+        for (const auto& pl : pinnedWrapped) {
+            Text(pl, px + X(40), ly, pw - X(80), lh, F(21), kGoldLight);
+            ly += lh;
+        }
         for (int i = m_msgScroll;
              i < static_cast<int>(wrapped.size()) &&
              i < m_msgScroll + visible; ++i) {
@@ -601,10 +625,12 @@ void Menu::Draw(float width, float height) {
 }
 
 void Menu::ShowMessage(const std::wstring& title,
-                       const std::vector<std::wstring>& lines) {
+                       const std::vector<std::wstring>& lines,
+                       const std::vector<std::wstring>& pinned) {
     m_hidden = false;
     m_msgTitle = title;
     m_msgLines = lines;
+    m_msgPinned = pinned;
     m_msgScroll = 0;
 }
 
